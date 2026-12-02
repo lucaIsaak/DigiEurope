@@ -8,10 +8,13 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:check": "tsx --env-file-if-exists=../../.env src/db-check.ts",
+    "db:seed": "tsx --env-file-if-exists=../../.env src/db-seed.ts"
   },
   "dependencies": {
     "@digieurope/shared": "*",
+    "@supabase/supabase-js": "^2.120.0",
     "fastify": "^5.0.0"
   },
   "devDependencies": {
