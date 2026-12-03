@@ -23,6 +23,8 @@ import {
 import { extractDocument, specOf } from "./documents.js";
 import { draftMail, nodeText, questionText, templateText } from "./engine.js";
 import { readConfigured } from "./extraction.js";
+import { noteCaseTransition } from "./lifecycle.js";
+import type { Actor } from "./ontologyDoc.js";
 import type { Store } from "./store.js";
 
 export const PARENT_KINDS: DocumentKind[] = ["parent_form", "parent_tax"];
@@ -224,7 +226,8 @@ export function invite(store: Store, app: Application, email: string, now: Date 
   return store.put(log({ ...app, parents: { ...app.parents, status: app.parents.status === "received" ? "received" : "requested", email } }, "parent_invited", now));
 }
 
-export function submit(store: Store, app: Application, now: Date = new Date()): Application {
+export function submit(store: Store, app: Application, now: Date = new Date(), by: Actor = "applicant"): Application {
+  noteCaseTransition(store, app, "submitted", by, now);
   const next = log({ ...app, status: "submitted", submittedAt: app.submittedAt ?? now.toISOString(), officeMessage: undefined }, "submitted", now);
   return store.put(next);
 }
@@ -235,15 +238,18 @@ export function officeAct(
   store: Store,
   app: Application,
   action: OfficeAction,
-  body: { message?: string; amount?: number; by: string },
+  body: { message?: string; amount?: number; by: string; actor?: Actor },
   now: Date = new Date(),
 ): Application {
+  const actor = body.actor ?? "caseworker";
   if (action === "request_info") {
+    noteCaseTransition(store, app, "info_requested", actor, now);
     return store.put(log({ ...app, status: "info_requested", officeMessage: body.message }, "info_requested", now, body.message));
   }
   const approved = action === "approve";
   const outcome = approved ? "approved" : "rejected";
   const amount = approved ? body.amount ?? 0 : 0;
+  noteCaseTransition(store, app, outcome, actor, now);
   // The student always gets a written explanation: the caseworker's own words, or a draft from the calculation.
   const note = body.message?.trim() || draftFor(app, outcome, amount, app.language, now);
   const decided = log(
@@ -316,5 +322,6 @@ export const draftFor = (app: Application, outcome: "approved" | "rejected", amo
 
 export function open(store: Store, app: Application, now: Date = new Date()): Application {
   if (app.status !== "submitted") return app;
+  noteCaseTransition(store, app, "in_review", "caseworker", now);
   return store.put(log({ ...app, status: "in_review" }, "opened", now));
 }

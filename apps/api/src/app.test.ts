@@ -8,7 +8,7 @@ import { defaultProcess, upgradeProcess, validateProcess, walkDecisionTree, DECI
 import { checksFor, reviewReport } from "./cases.js";
 import { Store } from "./store.js";
 import { checkSchema } from "./schema.js";
-import { OntologyError, parseOntology } from "./ontologyDoc.js";
+import { OntologyError, parseOntology, readOntologyDir } from "./ontologyDoc.js";
 import { buildGraph } from "./context.js";
 
 const NOW = new Date("2026-11-16T10:00:00Z");
@@ -1501,7 +1501,7 @@ describe("declared schema", () => {
   });
 });
 
-describe("docs/ontology.md", () => {
+describe("the ontology (docs/ontology/)", () => {
   const doc = (rel = "| `has_step` | has step / hat Schritt | Step | 1 → 1..* | stated | The steps |") => `# Ontology
 
 ## Process
@@ -1545,9 +1545,8 @@ One box.
       expect((e as OntologyError).problems[0]).toMatch(/^line 20 /);
     }
   });
-  it("the file in the repo is valid and describes everything the graph contains", async () => {
-    const { readFileSync } = await import("node:fs");
-    const o = parseOntology(readFileSync(new URL("../../../docs/ontology.md", import.meta.url), "utf8"));
+  it("the files in the repo are valid and describe everything the graph contains", async () => {
+    const o = readOntologyDir();
     const { store } = setup();
     expect(checkSchema(buildGraph(store), o)).toEqual({ unknownTypes: [], undeclared: [], tooMany: [] });
   });

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { CONNECTORS, DEFAULT_CATEGORY, diffProcess, factCatalog, processDependencies, type Bilingual, type ProcessDef, type ProcessIssue, type StaffMember } from "@digieurope/shared";
+import { CASE_STATUSES, CONNECTORS, DEFAULT_CATEGORY, diffProcess, factCatalog, processDependencies, type Bilingual, type ProcessDef, type ProcessIssue, type StaffMember } from "@digieurope/shared";
+import { addCaseLayer, AGENTS } from "./caseLayer.js";
+import { contractCoverage } from "./agentContract.js";
 import { allTemplates } from "./cases.js";
 import { missingInputs } from "./contracts.js";
 import { extendGraph, factNodeId, refsOf } from "./ontology.js";
@@ -17,7 +19,9 @@ import type { Store } from "./store.js";
 export type ContextNodeType =
   | "office" | "person" | "process" | "rule" | "template" | "proposal" | "message" | "connector"
   | "catalog" | "peer" | "reference"
-  | "step" | "action" | "field" | "data" | "role" | "team" | "source";
+  | "step" | "action" | "field" | "data" | "role" | "team" | "source"
+  // Run time: checked and counted, not drawn (see caseLayer.ts).
+  | "case" | "applicant" | "parents" | "document" | "reading" | "result" | "decision" | "mail" | "agent" | "agent_run";
 export type Severity = "problem" | "warning" | "info";
 
 export interface ContextNode {
@@ -34,7 +38,9 @@ export interface ContextNode {
 export type ContextEdgeKind =
   | "runs" | "heads" | "reports_to" | "oversees" | "owns" | "wrote" | "approved" | "uses_rule" | "requires" | "sends" | "calls" | "proposed" | "administers"
   | "has_step" | "next" | "invokes" | "offers" | "needs" | "provides" | "has_field" | "reads" | "asks" | "routes_to"
-  | "has_role" | "deputizes_for" | "based_on" | "implements" | "part_of" | "defines" | "maintains";
+  | "has_role" | "deputizes_for" | "based_on" | "implements" | "part_of" | "defines" | "maintains"
+  | "filed_by" | "involves" | "follows" | "assigned_to" | "routed_to" | "answers" | "has_document" | "instance_of" | "has_value" | "of_field"
+  | "has_result" | "from_rule" | "has_decision" | "decided_by" | "rests_on" | "received" | "sent_by" | "has_run" | "run_by";
 
 export interface ContextEdge {
   id: string;
@@ -118,7 +124,8 @@ export const processVersions = (store: Store) =>
 
 // ---- The graph ------------------------------------------------------------------------------------
 
-export function buildGraph(store: Store): ContextGraph {
+/** The design-time graph of the office. With `cases`, also the cases and what hangs off them (for checks and counts, not for drawing). */
+export function buildGraph(store: Store, opts: { cases?: boolean; now?: Date } = {}): ContextGraph {
   const nodes = new Map<string, ContextNode>();
   const edges: ContextEdge[] = [];
   const seen = new Set<string>();
@@ -212,6 +219,7 @@ export function buildGraph(store: Store): ContextGraph {
     add((d) => d.systems, "connector", "calls");
   }
   extendGraph(store, nodes, edge);
+  if (opts.cases) addCaseLayer(store, nodes, edge, opts.now ?? new Date());
   return { nodes: [...nodes.values()], edges };
 }
 
@@ -274,7 +282,7 @@ export class Watcher {
     const last = this.runs.at(-1) ?? null;
     return {
       graph: { nodes: graph.nodes.map((n) => (sev.has(n.id) ? { ...n, severity: sev.get(n.id) } : n)), edges: graph.edges },
-      schema: schemaView(graph),
+      schema: schemaView(buildGraph(this.deps.store, { cases: true, now: this.deps.now() })),
       findings: [...this.findings.values()].sort((x, y) => RANK[y.severity] - RANK[x.severity] || x.firstSeen.localeCompare(y.firstSeen)),
       resolved: [...this.resolved].reverse().slice(0, 12),
       runs: [...this.runs].reverse(),
@@ -441,19 +449,19 @@ export class Watcher {
     if (doc.error) {
       out.push({
         id: "ontology-file", kind: "schema", severity: "problem",
-        title: b("docs/ontology.md kann nicht gelesen werden", "docs/ontology.md cannot be read"),
+        title: b("docs/ontology/ kann nicht gelesen werden", "docs/ontology/ cannot be read"),
         detail: same(doc.error.slice(0, 4).join(" · ")),
         recommendation: b("Die genannten Zeilen korrigieren. Bis dahin gilt die letzte gültige Fassung.", "Fix the lines named. Until then the last valid version stays in use."),
         subjects: [], affects: [], owner: ppl.ref(ppl.admin),
       });
     }
-    const sc = checkSchema(buildGraph(store));
+    const sc = checkSchema(buildGraph(store, { cases: true, now: this.deps.now() }));
     for (const u of sc.unknownTypes) {
       out.push({
         id: `schema-type:${u.type}`, kind: "schema", severity: "warning",
-        title: b(`Art „${u.type}“ fehlt in docs/ontology.md`, `Type “${u.type}” is missing from docs/ontology.md`),
+        title: b(`Art „${u.type}“ fehlt in docs/ontology/`, `Type “${u.type}” is missing from docs/ontology/`),
         detail: b(`Die Daten haben ${u.count} Element(e) dieser Art.`, `The data has ${u.count} item(s) of this type.`),
-        recommendation: b("Die Art in docs/ontology.md beschreiben.", "Describe the type in docs/ontology.md."),
+        recommendation: b("Die Art in docs/ontology/ beschreiben.", "Describe the type in docs/ontology/."),
         subjects: [], affects: [], owner: ppl.ref(ppl.admin),
       });
     }
@@ -462,7 +470,7 @@ export class Watcher {
         id: `schema-undeclared:${u.kind}:${u.from}:${u.to}`, kind: "schema", severity: "warning",
         title: b(`Beziehung nicht im Schema: ${u.from} –${u.kind}→ ${u.to}`, `Relation not in the schema: ${u.from} –${u.kind}→ ${u.to}`),
         detail: b(`${u.count} Verbindung(en) dieser Art gibt es in den Daten, das Schema kennt sie nicht.`, `The data has ${u.count} link(s) of this kind; the schema does not know it.`),
-        recommendation: b("Die Beziehung in docs/ontology.md ergänzen oder die Daten korrigieren.", "Add the relation to docs/ontology.md, or correct the data."),
+        recommendation: b("Die Beziehung in docs/ontology/ ergänzen oder die Daten korrigieren.", "Add the relation to docs/ontology/, or correct the data."),
         subjects: [], affects: [], owner: ppl.ref(ppl.admin),
       });
     }
@@ -473,6 +481,77 @@ export class Watcher {
         detail: b(`${t.node} hat ${t.count} solche Verbindungen, das Schema erlaubt höchstens eine.`, `${t.node} has ${t.count} such links; the schema allows at most one.`),
         recommendation: b("Die überzählige Verbindung entfernen.", "Remove the extra link."),
         subjects: [t.node], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+
+    // Lifecycles: the code's case statuses and the states in docs/ontology/ must be the same list.
+    const caseType = doc.ontology.types.find((t) => t.type === "case");
+    const declared = (caseType?.states ?? []).map((x) => x.id);
+    const missing = CASE_STATUSES.filter((x) => !declared.includes(x));
+    const extra = declared.filter((x) => !(CASE_STATUSES as readonly string[]).includes(x));
+    if (caseType && (missing.length || extra.length)) {
+      out.push({
+        id: "lifecycle-states:case", kind: "lifecycle", severity: "problem",
+        title: b("Status eines Antrags: Code und docs/ontology/ weichen ab", "Case statuses: the code and docs/ontology/ differ"),
+        detail: same([missing.length ? `not in the file: ${missing.join(", ")}` : "", extra.length ? `not in the code: ${extra.join(", ")}` : ""].filter(Boolean).join(" · ")),
+        recommendation: b("Die Tabelle **States** von „Case“ an die Status im Code anpassen.", "Make the **States** table of “Case” match the statuses in the code."),
+        subjects: [], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+    // Status changes someone made that the ontology does not allow (agents never make them; people and the process are reported).
+    const byKind = new Map<string, { v: ReturnType<Store["violations"]>[number]; count: number; labels: string[] }>();
+    for (const v of store.violations().filter((x) => x.kind !== "contract")) {
+      const k = `${v.entity}:${v.from ?? "new"}:${v.to}:${v.by}`;
+      const g = byKind.get(k) ?? { v, count: 0, labels: [] };
+      g.count += 1;
+      if (g.labels.length < 5) g.labels.push(v.label);
+      byKind.set(k, { ...g, v });
+    }
+    for (const [k, g] of byKind) {
+      out.push({
+        id: `lifecycle-change:${k}`, kind: "lifecycle", severity: "problem",
+        title: b(`Statuswechsel außerhalb der Ontologie: ${g.v.from ?? "neu"} → ${g.v.to} durch ${g.v.by}`, `Status change outside the ontology: ${g.v.from ?? "new"} → ${g.v.to} by ${g.v.by}`),
+        detail: same(`${g.v.reason} ${g.count}×, latest ${g.v.at}: ${g.labels.join(", ")}`),
+        recommendation: b("Den Wechsel in docs/ontology/ erlauben, wenn er richtig ist, sonst den Ablauf korrigieren, der ihn auslöst.", "Allow the change in docs/ontology/ if it is right; otherwise fix what makes it."),
+        subjects: [], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+
+    // Agent contracts: every agent in the code has one, and what an agent was stopped from doing.
+    const cov = contractCoverage(AGENTS, doc.ontology);
+    if (!cov.hasTable || cov.missing.length) {
+      out.push({
+        id: "contract-missing", kind: "contract", severity: "problem",
+        title: b("Agenten ohne Vertrag in docs/ontology/", "Agents without a contract in docs/ontology/"),
+        detail: same(`${(cov.hasTable ? cov.missing : AGENTS).join(", ")}: they change nothing and use no language model, so every case goes to a person.`),
+        recommendation: b("Unter „Agent“ eine Zeile in der Tabelle **Contracts** ergänzen.", "Add a row to the **Contracts** table under “Agent”."),
+        subjects: [], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+    if (cov.unknown.length) {
+      out.push({
+        id: "contract-unknown", kind: "contract", severity: "warning",
+        title: b("Vertrag für einen Agenten, den es nicht gibt", "Contract for an agent that does not exist"),
+        detail: same(cov.unknown.join(", ")),
+        recommendation: b("Die Zeile entfernen oder den Namen korrigieren.", "Remove the row or correct the name."),
+        subjects: [], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+    const breaches = new Map<string, { v: ReturnType<Store["violations"]>[number]; count: number; labels: string[] }>();
+    for (const v of store.violations().filter((x) => x.kind === "contract")) {
+      const k = `${v.from}:${v.to}`;
+      const g = breaches.get(k) ?? { v, count: 0, labels: [] };
+      g.count += 1;
+      if (g.labels.length < 5 && !g.labels.includes(v.label)) g.labels.push(v.label);
+      breaches.set(k, { ...g, v });
+    }
+    for (const [k, g] of breaches) {
+      out.push({
+        id: `contract-breach:${k}`, kind: "contract", severity: "problem",
+        title: b(`Agent „${g.v.from}“ gestoppt: ${g.v.to} steht nicht in seinem Vertrag`, `Agent “${g.v.from}” stopped: ${g.v.to} is not in its contract`),
+        detail: same(`${g.v.reason} ${g.count}×, latest ${g.v.at}: ${g.labels.join(", ")}`),
+        recommendation: b("Den Vertrag in docs/ontology/ erweitern, wenn der Agent das darf, sonst den Agenten korrigieren.", "Extend the contract in docs/ontology/ if the agent should do this; otherwise fix the agent."),
+        subjects: [], affects: [], owner: ppl.ref(ppl.admin),
       });
     }
 

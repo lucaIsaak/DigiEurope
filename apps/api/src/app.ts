@@ -61,6 +61,7 @@ import { readPdfLines } from "./pdf.js";
 import { computeInsights } from "./metrics.js";
 import { Watcher, eventFor } from "./context.js";
 import { ontology } from "./ontologyDoc.js";
+import { noteCaseTransition } from "./lifecycle.js";
 import { SAMPLE_SETS, fixDocuments, formblatt8, getPerson, proposalSample, sampleDocuments, sampleLetter, type Defect } from "./samples.js";
 import { deliverFromPortal, seedDemoData } from "./seed.js";
 import type { Store } from "./store.js";
@@ -130,6 +131,7 @@ export function buildApp(opts: AppOptions) {
     http: httpClient,
     instantWaits: opts2.instantWaits,
     check: (a, ids, scope) => checksFor(store, a, now(), ids, scope),
+    onStatus: (a, to) => void noteCaseTransition(from, a, to, "process", now()),
     template: (id) => {
       const t = store.liveMessage(id);
       return t ? { id: t.id, name: t.name, version: t.version, subject: t.subject, body: t.body } : null;
@@ -1349,9 +1351,9 @@ export function buildApp(opts: AppOptions) {
     const ev = eventFor(req.method, req.url);
     if (ev) void watcher.run("event", ev, req.staff?.name);
   });
-  /** When docs/ontology.md changed on disk, the watcher sweeps right away against the new version. */
+  /** When docs/ontology/ changed on disk, the watcher sweeps right away against the new version. */
   const ontologyChanged = async () => {
-    if (ontology().changed) await watcher.run("event", { de: "docs/ontology.md geändert", en: "docs/ontology.md changed" });
+    if (ontology().changed) await watcher.run("event", { de: "docs/ontology/ geändert", en: "docs/ontology/ changed" });
   };
   const contextState = async () => {
     await ontologyChanged();
@@ -1364,7 +1366,7 @@ export function buildApp(opts: AppOptions) {
     await watcher.run("manual", { de: "Von Hand gestartet", en: "Started by hand" }, req.staff?.name);
     return watcher.state();
   });
-  /** Called by server.ts when docs/ontology.md changes. */
+  /** Called by server.ts when docs/ontology/ changes. */
   app.post("/admin/ontology/check", async () => {
     await ontologyChanged();
     return { ok: true };

@@ -102,7 +102,7 @@ function sides(a: { x: number; y: number; h: number }, b: { x: number; y: number
 
 function Diagram({ schema, onOpen, open, onToggle }: { schema: Schema; onOpen: (type: string) => void; open: Set<string>; onToggle: (type: string) => void }) {
   const { t, bi } = useI18n();
-  // Types added to docs/ontology.md that have no place yet go into an extra row at the bottom.
+  // Types added to docs/ontology/ that have no place yet go into an extra row at the bottom.
   const place = useMemo(() => {
     const extra = schema.types.filter((x) => !POS[x.type]);
     return (type: string) => POS[type] ?? { x: extra.findIndex((x) => x.type === type) * 340, y: 1180 };
@@ -171,7 +171,7 @@ export function ContextSchemaView({ schema, onOpen }: { schema: Schema; onOpen: 
   const [open, setOpen] = useState<Set<string>>(new Set());
   const all = open.size === schema.types.length;
   const toggle = useCallback((type: string) => setOpen((o) => { const n = new Set(o); if (n.has(type)) n.delete(type); else n.add(type); return n; }), []);
-  const groups = ["organisation", "process", "rules", "documents", "systems", "federal"] as const;
+  const groups = ["organisation", "process", "rules", "documents", "systems", "federal", "cases"] as const;
   return (
     <>
       <Markers />

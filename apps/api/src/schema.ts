@@ -2,13 +2,13 @@ import type { ContextGraph } from "./context.js";
 import { ontology, type Card, type Relation } from "./ontologyDoc.js";
 
 /**
- * The declared schema of the context model comes from docs/ontology.md (see ontologyDoc.ts).
+ * The declared schema of the context model comes from docs/ontology/ (see ontologyDoc.ts).
  * Here the graph is checked against it, and the schema view gets it with live counts.
  */
 
 export type { Card, EntityType, Group, Relation } from "./ontologyDoc.js";
 
-/** Entity types and relations, as docs/ontology.md declares them right now. */
+/** Entity types and relations, as docs/ontology/ declares them right now. */
 export const schemaNow = () => ontology().ontology;
 
 const max = (c: Card) => (c === "1" || c === "0..1" ? 1 : Infinity);
@@ -67,6 +67,6 @@ export function schemaView(graph: ContextGraph) {
   return {
     types: schema.types.map((t) => ({ ...t, count: count.get(t.type) ?? 0 })),
     relations: schema.relations.map((x) => ({ ...x, count: links.get(relKey(x.kind, x.from, x.to)) ?? 0 })),
-    source: { file: "docs/ontology.md", loadedAt: doc.loadedAt, error: doc.error },
+    source: { file: `docs/ontology/ (${doc.files.join(", ")})`, loadedAt: doc.loadedAt, error: doc.error },
   };
 }

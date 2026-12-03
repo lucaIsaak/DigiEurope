@@ -1505,6 +1505,7 @@ const raw = {
   "sch.group.documents": ["Dokumente & Daten", "Documents & data"],
   "sch.group.systems": ["Systeme", "Systems"],
   "sch.group.federal": ["Bundesebene", "Federal level"],
+  "sch.group.cases": ["Anträge (Laufzeit)", "Cases (run time)"],
   "sch.card.1": ["genau eins", "exactly one"],
   "sch.card.0..1": ["höchstens eins", "zero or one"],
   "sch.card.0..*": ["beliebig viele", "zero or more"],

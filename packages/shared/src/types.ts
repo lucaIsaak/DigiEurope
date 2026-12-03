@@ -69,7 +69,9 @@ export interface DocumentRef {
   extraction: Extraction;
 }
 
-export type CaseStatus = "draft" | "submitted" | "in_review" | "info_requested" | "approved" | "rejected";
+/** Every status a case can have. docs/ontology.md declares the same states and which changes between them are allowed. */
+export const CASE_STATUSES = ["draft", "submitted", "in_review", "info_requested", "approved", "rejected"] as const;
+export type CaseStatus = (typeof CASE_STATUSES)[number];
 
 export interface StudentInfo {
   firstName: string;

@@ -18,6 +18,7 @@ import {
   evaluate,
   ruleSelection,
   type Application,
+  type CaseStatus,
   type Bilingual,
   type Check,
   type CheckReport,
@@ -66,6 +67,8 @@ export interface EngineCtx {
   connection?: (system: string) => { enabled: boolean; mode: "sandbox" | "live"; name: string } | null;
   /** Calls a web API. The server's own client keeps to the safety rules; tests give a fake one. */
   http?: (req: HttpRequest) => Promise<HttpResponse>;
+  /** Told when the process changes a case's status, so the change can be checked against docs/ontology/. */
+  onStatus?: (app: Application, to: CaseStatus) => void;
   /** In a test run a timer does not hold the process back. */
   instantWaits?: boolean;
   /** Where random values come from (0 to 1). Tests set it; otherwise it is the system's. */
@@ -515,6 +518,7 @@ async function execute(def: ProcessDef, start: string, input: Application, ctx: 
           send({ to: "student", subject, body, aiDraft, nodeId: node.id });
           out("request_subject", subject);
           out("request_text", body);
+          ctx.onStatus?.(app, "info_requested");
           app = { ...app, status: "info_requested", officeMessage: middle, history: [...app.history, { at: at(), kind: "info_requested", text: "Automatisch durch den Ablauf" }] };
           entry(`Documents requested, message sent${tpl ? ` (template “${tpl.name}” v${tpl.version})` : aiDraft ? " (AI draft)" : ""}`);
           break;

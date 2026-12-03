@@ -150,6 +150,20 @@ export const defaultConfig = (): OfficeConfig => ({
   defaultMethod: "builtin",
 });
 
+/** A change of state the ontology does not allow (see lifecycle.ts). Kept in memory only. */
+export interface Violation {
+  /** lifecycle (default): a status change outside the transitions. contract: an agent tried something its contract does not list (`from` is the agent, `to` the item). */
+  kind?: "lifecycle" | "contract";
+  entity: string;
+  itemId: string;
+  label: string;
+  from: string | null;
+  to: string;
+  by: string;
+  at: string;
+  reason: string;
+}
+
 interface StoredDocument extends DocumentRef {
   applicationId: string;
 }
@@ -190,6 +204,7 @@ const fresh = (): Data => ({
 export class Store {
   private data: Data = fresh();
   private files = new Map<string, Buffer>();
+  private violationLog: Violation[] = [];
   readonly isNew: boolean;
 
   constructor(private readonly dir?: string) {
@@ -236,6 +251,7 @@ export class Store {
     const sessions = this.data.sessions;
     this.data = { ...fresh(), sessions };
     this.files.clear();
+    this.violationLog = [];
     if (this.dir) {
       rmSync(join(this.dir, "uploads"), { recursive: true, force: true });
       mkdirSync(join(this.dir, "uploads"), { recursive: true });
@@ -250,6 +266,11 @@ export class Store {
   }
 
   list = (): Application[] => this.data.applications;
+  /** The latest status changes made outside docs/ontology/, newest last. */
+  violations = (): Violation[] => this.violationLog;
+  noteViolation(v: Violation) {
+    this.violationLog = [...this.violationLog, v].slice(-50);
+  }
   get = (id: string): Application | undefined => this.data.applications.find((a) => a.id === id);
 
   put(app: Application): Application {

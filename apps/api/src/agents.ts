@@ -4,6 +4,8 @@ import { allSpecs, checksFor, officeAct } from "./cases.js";
 import { DEFAULT_MIN_CONFIDENCE, flagReview, parseReading, readingPrompt } from "./extraction.js";
 import { chatJson, documentPart, llmAvailable } from "./llm.js";
 import { questionText } from "./engine.js";
+import { transitionAllowed } from "./lifecycle.js";
+import { changedRefs, maySend, mayWrite, ontologyExtract, type AgentName } from "./agentContract.js";
 import type { Store } from "./store.js";
 
 /**
@@ -16,6 +18,14 @@ import type { Store } from "./store.js";
  *
  * The result of a case is one of three stages. The agents never approve or reject: an employee does, in one click
  * when the stage is `ready_for_approval`.
+ *
+ * Status changes follow docs/ontology/: an agent only makes a change the Case lifecycle allows the `agent` to make.
+ * Anything else goes to an employee, with the reason.
+ *
+ * Each agent also keeps to its contract in docs/ontology/ (Agent › **Contracts**, see agentContract.ts): a change
+ * to anything its contract does not list is not kept and the case goes to an employee; a model is called only if the
+ * contract allows it and lets the agent read everything sent; and the model is told what those items mean, in the
+ * ontology's words.
  */
 
 export interface AgentRunnerCtx {
@@ -74,6 +84,31 @@ export async function processCase(ctx: AgentRunnerCtx, app: Application): Promis
   const note = (agent: AgentRun["agent"], summary: string, llm = false) => runs.push({ at, agent, summary, llm });
   let work = app;
   const specs = allSpecs(store);
+  const reasons: string[] = [];
+  const breach = (agent: AgentName, refs: string[], reason: string) => {
+    for (const ref of refs) store.noteViolation({ kind: "contract", entity: "agent", itemId: app.id, label: app.reference, from: agent, to: ref, by: "agent", at, reason });
+  };
+
+  /** Keeps a step's change only if the agent's contract lists everything it changes. Otherwise the case goes to a person. */
+  const keep = (agent: AgentName, before: Application, after: Application): boolean => {
+    const check = mayWrite(agent, changedRefs(before, after));
+    if (check.ok) return true;
+    reasons.push(`The ${agent} agent's change was not kept: ${check.reason}`);
+    note(agent, `Change to ${check.refused.join(", ")} not kept: not in its contract (docs/ontology/)`);
+    breach(agent, check.refused, check.reason!);
+    return false;
+  };
+
+  /** A model call, if the contract allows it, with what the items sent mean according to the ontology. */
+  const ask = async (agent: AgentName, sends: string[], task: string, user: Parameters<typeof chatJson>[1], maxTokens?: number): Promise<unknown | null> => {
+    const check = maySend(agent, sends);
+    if (!check.ok) {
+      note(agent, `No language model used: ${check.reason}`);
+      breach(agent, check.refused, check.reason!);
+      return null;
+    }
+    return chatJson(`${ontologyExtract(agent, sends)}\n\nYOUR TASK:\n${task}`, user, ctx.fetchImpl, maxTokens);
+  };
 
   // 1. Intake: documents the template reader could not read go to the model, if one is configured.
   const unreadable = work.documents.filter((d) => !d.extraction.readable);
@@ -83,14 +118,15 @@ export async function processCase(ctx: AgentRunnerCtx, app: Application): Promis
     for (const d of unreadable) {
       const stored = store.readDocument(d.id);
       if (!stored) continue;
-      const answer = await chatJson(readingPrompt(specs), [documentPart(stored.content, d.mimeType, d.filename), { type: "text", text: "Extract the fields as JSON." }], ctx.fetchImpl, 1500);
+      const answer = await ask("intake", ["document", "template", "field"], readingPrompt(specs), [documentPart(stored.content, d.mimeType, d.filename), { type: "text", text: "Extract the fields as JSON." }], 1500);
       if (!answer) continue;
       const read = parseReading(answer, "openrouter", specs);
       if (!read.extraction.readable) continue;
       docs[docs.indexOf(d)] = { ...d, kind: read.kind !== "unknown" ? read.kind : d.kind, extraction: flagReview(read.extraction, DEFAULT_MIN_CONFIDENCE) };
       recovered.push(d.filename);
     }
-    work = { ...work, documents: docs };
+    const read = { ...work, documents: docs };
+    if (keep("intake", work, read)) work = read;
     note("intake", recovered.length ? `Read with the language model: ${recovered.join(", ")}` : `${unreadable.length} document(s) stay unreadable after the model tried`, true);
   } else if (unreadable.length) {
     note("intake", `${unreadable.length} document(s) unreadable; no language model configured`);
@@ -101,14 +137,14 @@ export async function processCase(ctx: AgentRunnerCtx, app: Application): Promis
   // 2. Verification: does the name on each document belong to the applicant? Spelling first, the model only for real differences.
   const applicant = `${work.student.firstName} ${work.student.lastName}`;
   const differing = work.documents.filter((d) => d.extraction.readable && d.extraction.fields.name && !sameName(d.extraction.fields.name, applicant));
-  const reasons: string[] = [];
   let verifiedByModel = false;
   if (differing.length && llmAvailable()) {
     const pairs = differing.map((d, i) => ({ i, document: d.extraction.fields.name, applicant }));
-    const answer = (await chatJson(
+    const answer = (await ask(
+      "verification",
+      ["applicant.firstName", "applicant.lastName", "reading.value"],
       'You compare person names from administrative documents. For each pair say whether they plausibly name the same person (spelling variants, transliteration, a nickname, a missing middle name). Different people or doubt: false. Reply with JSON only: {"results":[{"i":number,"same":boolean,"confidence":number 0..1}]}',
       JSON.stringify(pairs),
-      ctx.fetchImpl,
     )) as { results?: { i?: number; same?: boolean; confidence?: number }[] } | null;
     verifiedByModel = Boolean(answer);
     differing.forEach((d, i) => {
@@ -129,47 +165,76 @@ export async function processCase(ctx: AgentRunnerCtx, app: Application): Promis
 
   // 4. Allocation: the amount follows the country, the parents' income and the stay. A proposal, never a decision.
   const est = estimate(work, now);
-  const proposal = { monthly: est.monthly, low: est.low, high: est.high, months: est.months, oneOff: est.oneOff, provisional: est.provisional };
-  note("allocation", `Proposed ${est.monthly} EUR a month for ${est.months} month(s) (${est.low}–${est.high})${est.provisional ? ", provisional: parents' income unknown" : ""}`);
+  const mayPropose = mayWrite("allocation", ["case.proposal"]);
+  const proposal = mayPropose.ok ? { monthly: est.monthly, low: est.low, high: est.high, months: est.months, oneOff: est.oneOff, provisional: est.provisional } : undefined;
+  if (!mayPropose.ok) {
+    reasons.push(`The allocation agent may not propose an amount: ${mayPropose.reason}`);
+    breach("allocation", mayPropose.refused, mayPropose.reason!);
+  }
+  if (proposal) note("allocation", `Proposed ${est.monthly} EUR a month for ${est.months} month(s) (${est.low}–${est.high})${est.provisional ? ", provisional: parents' income unknown" : ""}`);
 
-  // 5. Supervisor: who has to act next.
-  let stage: AgentStage;
-  let escalation: AgentState["escalation"];
+  // 5. Supervisor: who has to act next. A status change the ontology does not give to the agents is an employee's.
   let askedFor = work.agent?.askedFor;
-  if (reasons.length) {
-    stage = "needs_employee";
+  const askKey = blockers.map((b) => b.ruleId).sort().join("|");
+  const needsAsk = !reasons.length && blockers.length > 0 && askKey !== askedFor;
+  const wanted = reasons.length ? null : blockers.length ? (needsAsk ? "info_requested" : null) : work.status === "info_requested" ? "submitted" : null;
+  const allowed = wanted ? transitionAllowed("case", work.status, wanted, "agent") : { ok: true };
+  if (!allowed.ok) {
+    reasons.push(`The agents may not change the status from ${work.status} to ${wanted}: ${allowed.reason}`);
+    note("supervisor", `Status change ${work.status} → ${wanted} is not the agents' to make (docs/ontology/)`);
+  }
+  let stage: AgentStage = reasons.length ? "needs_employee" : blockers.length ? "waiting_student" : "ready_for_approval";
+  if (stage === "waiting_student" && needsAsk) {
+    // 6. Correspondence: ask the student once for exactly what is missing.
+    const body = questionText(work, report);
+    const mail: Mail = {
+      id: randomUUID(),
+      to: "student",
+      subject: work.language === "de" ? `Ihr Antrag ${work.reference}: Das fehlt noch (${blockers.length})` : `Your application ${work.reference}: what is still missing (${blockers.length})`,
+      body: `${work.language === "de" ? "Hallo" : "Hi"} ${work.student.firstName},\n\n${body}\n\n${work.language === "de" ? "Freundliche Grüße" : "Kind regards"}\nStudierendenwerk Musterstadt`,
+      at,
+      aiDraft: false,
+      nodeId: "agent:correspondence",
+    };
+    const withMail = { ...work, outbox: [...(work.outbox ?? []), mail] };
+    if (keep("correspondence", work, { ...withMail, status: "info_requested" })) {
+      work = officeAct(store, withMail, "request_info", { message: body, by: "Agent", actor: "agent" }, now);
+      askedFor = askKey;
+      note("correspondence", `Asked the student for ${blockers.length} item(s)`);
+    }
+  }
+  if (stage === "ready_for_approval" && work.status === "info_requested") {
+    const back = { ...work, status: "submitted" as const, officeMessage: undefined };
+    if (keep("supervisor", work, back)) work = back;
+  }
+  // The stage is the supervisor's to set; without that in its contract, every case goes to a person.
+  const mayStage = mayWrite("supervisor", ["case.agentStage"]);
+  if (!mayStage.ok && stage !== "needs_employee") {
+    reasons.push(`The supervisor may not set the stage: ${mayStage.reason}`);
+    breach("supervisor", mayStage.refused, mayStage.reason!);
+  }
+  if (reasons.length) stage = "needs_employee";
+
+  let escalation: AgentState["escalation"];
+  if (stage === "needs_employee") {
     const facts = { reference: work.reference, country: work.stay.country, blockers: blockers.map((b) => b.title.en), reasons, proposal };
     const answer = llmAvailable()
-      ? ((await chatJson('You brief a caseworker in at most 50 words: what is wrong with this application and what to check first. Use only the facts given. Reply with JSON only: {"summary": string}', JSON.stringify(facts), ctx.fetchImpl, 300)) as { summary?: string } | null)
+      ? ((await ask(
+          "supervisor",
+          ["case.reference", "case.stay", "case.proposal", "rule", "result", "applicant.firstName", "applicant.lastName", "document.filename", "reading.value"],
+          'You brief a caseworker in at most 50 words: what is wrong with this application and what to check first. Use only the facts given. Reply with JSON only: {"summary": string}',
+          JSON.stringify(facts),
+          300,
+        )) as { summary?: string } | null)
       : null;
     const summary = typeof answer?.summary === "string" && answer.summary.trim() ? answer.summary.trim() : reasons.join(" ");
     escalation = { reasons, summary, llm: Boolean(answer?.summary) };
     note("supervisor", `Needs an employee: ${reasons.length} point(s)`, escalation.llm);
-  } else if (blockers.length) {
-    stage = "waiting_student";
-    const key = blockers.map((b) => b.ruleId).sort().join("|");
-    if (key !== askedFor) {
-      // 6. Correspondence: ask the student once for exactly what is missing.
-      const body = questionText(work, report);
-      const mail: Mail = {
-        id: randomUUID(),
-        to: "student",
-        subject: work.language === "de" ? `Ihr Antrag ${work.reference}: Das fehlt noch (${blockers.length})` : `Your application ${work.reference}: what is still missing (${blockers.length})`,
-        body: `${work.language === "de" ? "Hallo" : "Hi"} ${work.student.firstName},\n\n${body}\n\n${work.language === "de" ? "Freundliche Grüße" : "Kind regards"}\nStudierendenwerk Musterstadt`,
-        at,
-        aiDraft: false,
-        nodeId: "agent:correspondence",
-      };
-      work = officeAct(store, { ...work, outbox: [...(work.outbox ?? []), mail] }, "request_info", { message: body, by: "Agent" }, now);
-      askedFor = key;
-      note("correspondence", `Asked the student for ${blockers.length} item(s)`);
-    }
+  } else if (stage === "waiting_student") {
     note("supervisor", "Waiting for the student");
   } else {
-    stage = "ready_for_approval";
-    if (work.status === "info_requested") work = { ...work, status: "submitted", officeMessage: undefined };
     askedFor = undefined;
-    note("supervisor", `Complete. Ready for one-click approval of ${proposal.monthly} EUR a month`);
+    note("supervisor", `Complete. Ready for one-click approval of ${proposal!.monthly} EUR a month`);
   }
 
   const agent: AgentState = { fingerprint: startFp, stage, lastRunAt: at, runs: [...(work.agent?.runs ?? []), ...runs].slice(-MAX_RUNS), proposal, escalation, askedFor };
