@@ -169,8 +169,8 @@ The allocation agent proposes the monthly amount from the stay and the parents' 
 
 **Contracts**
 
-| Agent | Reads | Writes | Model | Hands over when |
-|---|---|---|---|---|
-| `allocation` | `case.stay`, `parents`, `reading` | `case.proposal` | no | Never: the amount is a proposal, a person decides |
-| `rules` | `parents` | — | no | |
-| `supervisor` | `case.stay` | — | no | |
+| Agent | Reads | Writes | Model | Hands over when | Confirmed by | Kind |
+|---|---|---|---|---|---|---|
+| `allocation` | `case.stay`, `parents`, `reading` | `case.proposal` | no | Never: the amount is a proposal, a person decides | — | autonomous |
+| `rules` | `parents` | — | no |  |  |
+| `supervisor` | `case.stay` | — | no |  |  |

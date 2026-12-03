@@ -344,6 +344,7 @@ describe("document reading", () => {
     const { aiExtract, readWithMethod } = await import("./extraction.js");
     const tax = sampleDocuments(getPerson("paul", NOW)).find((d) => d.kind === "parent_tax")!;
     process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.LLM_RETRY_MS = "1";
     try {
       const answer = { documentType: "parent_tax", fields: { tax_year: { value: "2025", confidence: 1.4, page: 1 }, sum_of_income: { value: "", confidence: 0.9, page: 2 }, bogus: { value: "x", confidence: 1, page: 1 } }, signatures: {} };
       const ok = (async () => new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }] }), { status: 200 })) as unknown as typeof fetch;

@@ -58,17 +58,68 @@ Rules live in the store with a lifecycle (`RuleStore`): the live version that ru
 
 The ontology lives in `docs/ontology/`. `core.md` holds what every process has, in a public office or a company, and is the same for every customer. Each pack in `packs/` adds what one kind of service has: its own entities, plus fields, relations and agent rights for the core's entities, through sections marked `- extends: <id>`. `ONTOLOGY_PACKS` lists the packs an installation uses; the default is `bafoeg-abroad`. `apps/api/src/ontologyDoc.ts` merges them in order, with errors naming the file and line, and marks each entity, field, relation and contract with the file it comes from. An organisation's own processes, rules and templates are data made in the editors, not part of these files. `ontologyLayers.test.ts` checks two things: the core alone is valid and says nothing specific to BAföG, and the core plus the pack describe everything the code produces. It also lists the item types that still come from BAföG-shaped code.
 
-Together they describe the design-time model (processes, rules, templates, systems) and, in the group `cases`, what exists at run time: case, applicant, parents, uploaded document, value read, rule result, decision, sent message, agent and agent run. `apps/api/src/caseLayer.ts` builds the run-time items from the store. They are checked against the ontology and counted in the Schema view, but not drawn in the context graph (`buildGraph(store, { cases: true })`).
+Together they describe the design-time model (processes, rules, templates, systems) and, in the group `cases`, what exists at run time: case, applicant, parents, uploaded document, value read, rule result, decision, sent message and agent run. `apps/api/src/caseLayer.ts` builds the run-time items from the store. They are checked against the ontology and counted in the Schema view, but not drawn in the context graph (`buildGraph(store, { cases: true })`).
 
-An entity can declare its lifecycle with a **States** and a **Transitions** table (who may make each change: `applicant`, `parent`, `caseworker`, `agent`, `process`, `portal`). For Case, `apps/api/src/lifecycle.ts` checks every status change the code makes (`submit`, `open`, `officeAct`, the process's request step, the agents). The agents are held to it: a change the ontology does not give to `agent` is not made, and the case goes to an employee with the reason. People and the process are not stopped, so an edit of the file cannot block the office; their out-of-bounds changes are recorded in memory and the watcher reports them. The watcher also reports when the Case states and `CASE_STATUSES` in the code differ.
+An entity can declare its lifecycle with a **States** and a **Transitions** table (who may make each change: `applicant`, `parent`, `caseworker`, `agent`, `process`, `portal`). For Case, `apps/api/src/lifecycle.ts` checks every status change the code makes (`submit`, `open`, `officeAct`, the process's request step). The agents are held to it: a status change in a step an agent carries out, which the ontology does not give to `agent`, is undone and the process stops there for a person, with the reason. People and the process are not stopped, so an edit of the file cannot block the office; their out-of-bounds changes are recorded in memory and the watcher reports them. The watcher also reports when the Case states and `CASE_STATUSES` in the code differ.
 
 Each agent has a contract: a row in the **Contracts** table under *Agent*, with what it reads, what it may write, whether it may use a language model, and when it hands over (`apps/api/src/agentContract.ts`).
-- **Writes are enforced.** After each step the pipeline compares the case before and after and names every change as an ontology reference (`document.kind`, `reading`, `mail`, `case.status`). A change the contract does not list is not kept, and the case goes to an employee. Proposing an amount (`case.proposal`) and setting the stage (`case.agentStage`) are checked the same way. Each refusal is recorded and reported by the watcher.
+- **Writes are enforced.** After each process step an agent carries out, the engine compares the case before and after and names every change as an ontology reference (`document.kind`, `reading`, `mail`, `case.status`). A change the contract does not list is undone and the process stops at that step for a person. Proposing an amount (`case.proposal`) and setting the stage (`case.agentStage`) are checked the same way. Each refusal is recorded and reported by the watcher.
 - **Reads limit what goes to a model.** Every model call names the items it sends. The call is made only if the contract allows a model and covers all of them; otherwise the agent works without the model, as when no key is set.
 - **The model is told what the facts mean.** The same references select a short extract of the ontology: the agent's role and when it hands over, then the entities and fields it is sent, in the file's own words (states included for `case.status`), plus the relations among them. It goes before the task in the system prompt, at most about 2,000 characters, and never covers what the model is not sent.
 - The watcher reports agents in the code without a contract (they change nothing and use no model) and contracts for agents that do not exist.
 
 Reads are not enforced for the deterministic steps (rules, allocation): there they document what the code uses.
+
+## Process and agents: one plan
+
+The process is the plan: it alone decides what happens next with a case. Each step is carried out by an agent, a person, a connected system or the process itself (`performerOf` in `packages/shared/src/process.ts`), and the builder shows it on every step:
+
+| Step | Carried out by |
+|---|---|
+| Read documents | reader agent (the configured method; what stays unreadable, once more with a model if its contract allows) |
+| Check required inputs, run rules | rules agent |
+| Draft e-mail, request documents (automatic), notification | correspondence agent |
+| Review fields, caseworker decides, a question the caseworker writes | a person; before that, the verification, allocation and supervisor agents prepare the case (names, proposed amount, stage, briefing) |
+| Connector, web request | a connected system |
+| Start, condition, wait, assign, end | the process itself |
+
+The engine (`apps/api/src/engine.ts`) hands every agent step to `agentStep` in `apps/api/src/agents.ts`, which checks it against the contract and the Case lifecycle and records the run with the step it belongs to. Removing a step from the process removes that agent's work on it. The scheduler (`AGENT_TICK_MS`) adds no work of its own: it starts the process for open cases that have none yet and prepares a case waiting for a person again when what it rests on changed.
+
+## Agents: autonomous agents and assistants
+
+Every agent has a row in the ontology's **Contracts** table (Agent, in `docs/ontology/core.md`), with its **Kind**, and the watcher reports any agent in the code (`ALL_AGENTS` in `apps/api/src/agentContract.ts`) without one, or with a different kind.
+
+- **Autonomous agents** start by themselves (on a schedule, or when something arrives) and what they do takes effect, within their contract. Nobody confirms their work, but a person still decides every case.
+- **Assistants** start when a person asks and only propose or answer. If an assistant would change something, **Confirmed by** names who decides. The parser refuses an autonomous agent with "Confirmed by", and an assistant that writes something without it.
+
+| Name | Kind | Where | Model | Confirmed by |
+|---|---|---|---|---|
+| reader, rules, correspondence | autonomous | steps of the process (see above); the reader also reads every upload (`extraction.ts`) | reader | — |
+| verification, supervisor; allocation (BAföG pack) | autonomous | prepare each decision of a person (`agents.ts`) | verification, supervisor | — |
+| `watcher` | autonomous | Context: checks everything, raises findings (`context.ts`) | no | — |
+| `process_writer` | assistant | Process builder › describe a process (`generator.ts`) | yes | process designer |
+| `builder_assistant` | assistant | Process builder › chat (`generator.ts`) | yes | process designer |
+| `step_documenter` | assistant | Process builder › document the steps (`documentation.ts`) | no | process designer |
+| `student_assistant` | assistant | Student website › questions (`assistant.ts`) | yes | — (it changes nothing) |
+| `ontology_editor` | assistant | Context › Ontology (`ontologyEdit.ts`) | yes | administrator |
+
+The Ontology tab lists them on the Agent card, by kind, with what each reads and writes.
+
+- **One connection.** Every model call goes through `apps/api/src/llm.ts`: OpenRouter if `OPENROUTER_API_KEY` is set, otherwise Anthropic (`ANTHROPIC_API_KEY`). Callers ask for a tier, `fast` or `strong`, not a model.
+- **Contracts are checked before a model call.** An assistant whose contract does not allow a model, or does not let it read what it would send or write what it produces, works without the model (the simulated writer, the built-in reader, retrieval answers) and says why.
+- **Each call carries its part of the ontology:** the assistant's role and who decides, then the entities it is sent, in the file's words.
+- **Drawn in the Graph view**, as part of the setup like the people: every agent and assistant (assistants with a light tile), linked to what it works on (`works_in`, `assists_with`, `extracts_from`, `applies`, `answers_from`, `watches`) and, for an assistant, to the role that confirms it (`confirmed_by`). The student assistant's knowledge entries appear next to it, with the sources they cite. The Agent card in the Ontology tab lists every agent by name.
+- **Counted in the Schema view, not drawn**: the changes asked for in the ontology editor, and the watcher's open findings with their owners.
+
+## Ontology editor
+
+Context › **Ontology** shows every element of the ontology as a card, by area, marked with the file it comes from (core, a pack, or the office's own). An administrator picks one and says in their own words what is missing, outdated or wrong. A language model proposes structured changes (`apps/api/src/ontologyEdit.ts`): add an element, a field, a relation or a note; change or remove what the office added itself. The administrator accepts, rejects or refines; refining sends the whole conversation back.
+
+- **Where changes go.** Accepted changes are written to `docs/ontology/office.md`, read after the core and the packs. A change to something of the core or a pack is not applied: it is recorded as a request to the product team.
+- **Checked before shown.** Every proposal is applied on paper and parsed with the same validator as the files. One that does not fit goes back to the model once, with the problems; if it still does not fit, it is shown with the problems and cannot be accepted. On accept it is applied again to the ontology as it is then.
+- **Impact.** The proposal says what it affects, for example how many existing items have no value for a new field.
+- **Recorded.** Every conversation, who asked and who decided, is kept in the store. After a change the watcher sweeps at once.
+- **Not yet.** Statuses, transitions and agent contracts are not edited in the editor (they will need a second person). Without `OPENROUTER_API_KEY` there are no proposals; the file can be edited by hand.
 
 ## Templates, proposals and required inputs
 
@@ -176,5 +227,5 @@ Builder › "Describe a process": a person writes in plain language how a case s
 - **One vocabulary, two writers.** A writer produces a `ProcessDraft` (steps, connections, what it understood, what it could not map). `draftToProcess` (`packages/shared/src/generate.ts`) is the single gate: unknown step types, settings and options are dropped and reported, defaults are filled in, names made unique, one start added if missing, then `validateProcess` runs. So neither writer can put anything on the canvas that a hand-drawn process could not contain.
 - **Simulated writer** (`simulateDraft`, offline, the default). Reads sentence by sentence. Understands: steps (read documents, check completeness, check rules, assign team or caseworker, wait N days, AI-drafted mail, ask the applicant, send a message, payment/case/e-file systems, an `https://` URL as an HTTP request, caseworker decides, reject, end), branches ("if … , …, otherwise …", "… if …", "unless"), conditions on funding, tuition, weeks or months abroad, stay type, country, EU, source, readable documents, and on outputs of earlier steps ("if something is missing", "if the rules are not met", "if rejected/approved"). Anything else is listed under "could not turn into steps", never guessed.
 - **Rules.** A sentence with "must/should/required" is matched to the already approved rules (`RULES`) and ticked in one "Run approved rules" step. A requirement that matches no rule is reported: writing, testing and approving a new rule stays a separate, human step under Rules.
-- **Live writer** (`apps/api/src/generator.ts`, optional). Set `ANTHROPIC_API_KEY` (and optionally `PROCESS_AI_MODEL`); the panel then offers "Live AI". The model gets `generationPrompt()` (every step type with its outputs and settings, the approved rule ids) and must answer with the draft JSON. If the builder would report problems, the model is told once and may correct itself. Any failure falls back to the simulated writer and says why. Without a key the option is disabled and the API never makes an outside call.
+- **Live writer** (`apps/api/src/generator.ts`, optional). Set an AI key (see "Agents and assistants"; optionally `LLM_MODEL_STRONG`); the panel then offers "Live AI". The model gets `generationPrompt()` (every step type with its outputs and settings, the approved rule ids) and must answer with the draft JSON. If the builder would report problems, the model is told once and may correct itself. Any failure falls back to the simulated writer and says why. Without a key the option is disabled and the API never makes an outside call.
 - **API.** `GET /office/processes/generate/info` (is live available), `POST /office/processes/generate` `{description, mode}` → nodes, edges, understood, unmapped, issues, mode, fellBack. Builder permission is required like for every `/office/processes` route.

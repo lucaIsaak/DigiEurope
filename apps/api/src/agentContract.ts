@@ -15,7 +15,24 @@ import { ontology, type AgentContract, type Ontology } from "./ontologyDoc.js";
  * An agent without a contract may change nothing and call no model.
  */
 
-export type AgentName = AgentRun["agent"];
+/** The agents that work on cases: they carry out the process's steps, or prepare a decision (agents.ts). */
+export const CASE_AGENTS: AgentRun["agent"][] = ["reader", "verification", "rules", "allocation", "supervisor", "correspondence"];
+/**
+ * Two kinds of agent (the `Kind` column of the ontology's **Contracts** table):
+ * - autonomous: starts by itself (on a schedule, or when something arrives) and what it does takes effect, within its contract;
+ * - assistant: starts when a person asks, and only proposes or answers; a person confirms anything it would change.
+ */
+export type AgentKind = "autonomous" | "assistant";
+/** The autonomous agent outside cases: the watcher checks everything. */
+export const OTHER_AUTONOMOUS = ["watcher"] as const;
+export const ASSISTANTS = ["process_writer", "builder_assistant", "step_documenter", "student_assistant", "ontology_editor"] as const;
+export type AssistantName = (typeof ASSISTANTS)[number];
+export type CaseAgentName = AgentRun["agent"];
+export type AgentName = CaseAgentName | (typeof OTHER_AUTONOMOUS)[number] | AssistantName;
+/** Every agent in the code. Each needs a row in the ontology's **Contracts** table, with the same kind. */
+export const ALL_AGENTS: AgentName[] = [...CASE_AGENTS, ...OTHER_AUTONOMOUS, ...ASSISTANTS];
+export const isCaseAgent = (a: string) => (CASE_AGENTS as string[]).includes(a);
+export const kindOf = (a: string): AgentKind => ((ASSISTANTS as readonly string[]).includes(a) ? "assistant" : "autonomous");
 
 export function contractOf(agent: AgentName, o: Ontology = ontology().ontology): AgentContract | undefined {
   return o.contracts?.find((c) => c.agent === agent);
@@ -125,16 +142,28 @@ export function ontologyExtract(agent: AgentName, refs: string[], o: Ontology = 
     for (const r of rels) lines.push(`  - ${label(r.from)} ${r.label.en} ${label(r.to)}: ${r.description}`);
   }
   const c = contractOf(agent, o);
+  const where = `an organisation that digitalises its processes${o.packs?.length ? ` (here: ${o.packs.map((p) => p.title).join(", ")})` : ""}`;
   const role = [
-    `You work as the ${agent} agent of an organisation that digitalises its processes${o.packs?.length ? ` (here: ${o.packs.map((p) => p.title).join(", ")})` : ""}.`,
-    "You prepare cases; a person decides. Use only the facts given, never guess, and say so when you are unsure.",
+    isCaseAgent(agent) ? `You work as the ${agent} agent of ${where}.` : `You work as the ${agent.replace(/_/g, " ")} of ${where}.`,
+    isCaseAgent(agent)
+      ? "You prepare cases; a person decides."
+      : kindOf(agent) === "autonomous"
+        ? "You act on your own, only within your contract."
+        : c?.confirmedBy
+          ? `You propose; ${c.confirmedBy} decides.`
+          : "You only answer; you change nothing.",
+    "Use only the facts given, never guess, and say so when you are unsure.",
     c?.handsOver ? `A person takes over when: ${c.handsOver.replace(/[^.!?]$/, "$&.")}` : "",
   ].filter(Boolean);
   return `${role.join(" ")}\n\nWHAT THE FACTS MEAN (from the office's ontology):\n${lines.join("\n")}`;
 }
 
-/** The contracts the agents in the code have and miss, for the watcher. */
-export function contractCoverage(agents: AgentName[], o: Ontology = ontology().ontology): { missing: AgentName[]; unknown: string[]; hasTable: boolean } {
+/** The contracts the agents in the code have and miss, and whose kind differs from the code's, for the watcher. */
+export function contractCoverage(agents: AgentName[], o: Ontology = ontology().ontology): { missing: AgentName[]; unknown: string[]; hasTable: boolean; wrongKind: { agent: AgentName; file: string; code: AgentKind }[] } {
   const listed = (o.contracts ?? []).map((c) => c.agent);
-  return { hasTable: Boolean(o.contracts), missing: agents.filter((a) => !listed.includes(a)), unknown: listed.filter((a) => !(agents as string[]).includes(a)) };
+  const wrongKind = agents.flatMap((a) => {
+    const c = o.contracts?.find((x) => x.agent === a);
+    return c && c.kind !== kindOf(a) ? [{ agent: a, file: c.kind || "none", code: kindOf(a) }] : [];
+  });
+  return { hasTable: Boolean(o.contracts), missing: agents.filter((a) => !listed.includes(a)), unknown: listed.filter((a) => !(agents as string[]).includes(a)), wrongKind };
 }

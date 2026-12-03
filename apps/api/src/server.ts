@@ -21,7 +21,8 @@ api.listen({ port, host: "0.0.0.0" }).catch((err) => {
   console.error(err);
   process.exit(1);
 });
-// Agents: the always-on part. Every two minutes (AGENT_TICK_MS) the agents give each open case whose inputs changed to the pipeline.
+// Agents work inside the process. Every two minutes (AGENT_TICK_MS) the scheduler starts the process for open cases without
+// one and prepares a case waiting for a person again when what it rests on changed.
 const agentTickMs = Math.max(10_000, Number(process.env.AGENT_TICK_MS ?? 2 * 60_000));
 const agentTick = () => void api.inject({ method: "POST", url: "/admin/agents/run" }).catch(() => undefined);
 void api.ready().then(agentTick);

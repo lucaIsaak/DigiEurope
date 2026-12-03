@@ -100,8 +100,8 @@ An expense claim.
     expect(o.types.find((t) => t.type === "receipt")!.layer).toBe("expenses");
     expect(o.relations).toMatchObject([{ kind: "has_receipt", from: "case", to: "receipt", layer: "expenses" }]);
     expect(o.contracts).toEqual([
-      { agent: "intake", reads: ["case.reference", "receipt"], writes: ["case.amount"], model: true, handsOver: "Always A receipt is unreadable", layers: ["core", "expenses"] },
-      { agent: "approver", reads: ["case"], writes: [], model: false, handsOver: "Never", layers: ["expenses"] },
+      { agent: "intake", reads: ["case.reference", "receipt"], writes: ["case.amount"], model: true, handsOver: "Always A receipt is unreadable", confirmedBy: "", kind: "", layers: ["core", "expenses"] },
+      { agent: "approver", reads: ["case"], writes: [], model: false, handsOver: "Never", confirmedBy: "", kind: "", layers: ["expenses"] },
     ]);
     expect(o.packs).toEqual([{ name: "expenses", title: "Expense claims" }]);
   });
@@ -120,7 +120,7 @@ describe("the core in the repo", () => {
     for (const id of ["parents", "catalog", "peer", "reference"]) expect(CORE.types.some((t) => t.type === id), id).toBe(false);
     const body = coreText.slice(coreText.indexOf("---"));
     expect(body).not.toMatch(/BAföG(?! abroad\))|Formblatt|Studierendenwerk|student services|parents|stay abroad|monthly/i);
-    expect(CORE.contracts!.map((c) => c.agent)).toEqual(["intake", "verification", "rules", "supervisor", "correspondence"]);
+    expect(CORE.contracts!.map((c) => c.agent)).toEqual(["verification", "rules", "supervisor", "correspondence", "reader", "process_writer", "builder_assistant", "step_documenter", "student_assistant", "ontology_editor", "watcher"]);
   });
 
   it("with the BAföG pack it is everything the code produces; the core alone shows what the code still has of BAföG", () => {

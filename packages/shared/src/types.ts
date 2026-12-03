@@ -191,9 +191,11 @@ export interface Application {
 /** One step of an agent on a case, for the audit trail. `llm` is true when a language model was called. */
 export interface AgentRun {
   at: string;
-  agent: "intake" | "verification" | "rules" | "allocation" | "correspondence" | "supervisor";
+  agent: "reader" | "verification" | "rules" | "allocation" | "correspondence" | "supervisor";
   summary: string;
   llm?: boolean;
+  /** The process step it carried out, if it was one. */
+  nodeId?: string;
 }
 
 export type AgentStage = "waiting_student" | "ready_for_approval" | "needs_employee";

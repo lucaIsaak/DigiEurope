@@ -50,17 +50,20 @@ import {
 } from "@digieurope/shared";
 import { resumeRun, resumeTimer, retryRun, startRun, timerDue, type EngineCtx, type HttpRequest, type HttpResponse } from "./engine.js";
 import { PEER_OFFICES, REFERENCE_SETTINGS, type OfficeProcess } from "./offices.js";
-import { DEFAULT_MIN_CONFIDENCE, aiAvailable, methodsInfo } from "./extraction.js";
+import { DEFAULT_MIN_CONFIDENCE, aiAvailable, aiExtract, flagReview, methodsInfo } from "./extraction.js";
 import { Store as ScratchStore } from "./store.js";
 import { askLive, liveAvailable, retrieve } from "./assistant.js";
-import { agentQueue, createAgentRunner } from "./agents.js";
+import { agentQueue, agentStep, createAgentRunner, prepareForDecision } from "./agents.js";
 import { PARENT_KINDS, addDocument, allSpecs, allTemplates, checksFor, readFor, checkNow, invite, newApplication, officeAct, open, removeDocument, submit, view, withAudit, draftFor, questionDraft, reviewReport, type OfficeAction } from "./cases.js";
 import { extractDocument } from "./documents.js";
 import { assistProcess, asGraph, generateProcessFrom, liveProcessAiAvailable, processAiModel } from "./generator.js";
 import { readPdfLines } from "./pdf.js";
 import { computeInsights } from "./metrics.js";
-import { Watcher, eventFor } from "./context.js";
-import { ontology } from "./ontologyDoc.js";
+import { Watcher, buildGraph, eventFor } from "./context.js";
+import { llmAvailable } from "./llm.js";
+import { mayWrite } from "./agentContract.js";
+import { ontology, reloadOntology } from "./ontologyDoc.js";
+import { OFFICE_FILE, preview, propose, writeOffice, type OntologyProposal, type ProposalTurn } from "./ontologyEdit.js";
 import { noteCaseTransition } from "./lifecycle.js";
 import { SAMPLE_SETS, fixDocuments, formblatt8, getPerson, proposalSample, sampleDocuments, sampleLetter, type Defect } from "./samples.js";
 import { deliverFromPortal, seedDemoData } from "./seed.js";
@@ -118,6 +121,7 @@ export function buildApp(opts: AppOptions) {
     if (url.startsWith("/office/assignment") && req.method !== "GET" && !req.staff.isAdmin) return reply.code(403).send({ error: "Only administrators can change who gets which cases." });
     if (url.startsWith("/office/connections") && req.method !== "GET" && !req.staff.isAdmin) return reply.code(403).send({ error: "Only administrators can change the office's connections." });
     if (url.startsWith("/office/staff") && !req.staff.isAdmin) return reply.code(403).send({ error: "Only administrators can do this." });
+    if (url.startsWith("/office/ontology") && req.method !== "GET" && !req.staff.isAdmin) return reply.code(403).send({ error: "Only administrators can change the ontology." });
     if (needsBuild(req.method, url) && !req.staff.canBuild && !req.staff.isAdmin) return reply.code(403).send({ error: "You do not have access to the process builder." });
     if (needsOwner(req.method, url) && !req.staff.canApproveTemplates && !req.staff.isAdmin) return reply.code(403).send({ error: "Only the extractor owner can change how documents are read." });
     if (needsExtractorAccess(req.method, url) && !req.staff.canBuild && !req.staff.canApproveTemplates && !req.staff.isAdmin) return reply.code(403).send({ error: "You do not have access to document reading settings." });
@@ -149,8 +153,17 @@ export function buildApp(opts: AppOptions) {
     },
     reread: async (doc, override) => {
       const f = from.readDocument(doc.id);
-      return f ? readFor(store, f.content, doc.mimeType, override) : null;
+      if (!f) return null;
+      const read = await readFor(store, f.content, doc.mimeType, override);
+      // What the configured method could not read, the reader tries once with a language model, if its contract allows.
+      if (read.extraction.readable || read.extraction.engine === "ai" || !llmAvailable() || from !== store) return read;
+      const ai = await aiExtract(f.content, doc.mimeType, opts.agentFetch ?? fetch, allSpecs(store));
+      return ai?.extraction.readable ? { kind: ai.kind, extraction: flagReview(ai.extraction, DEFAULT_MIN_CONFIDENCE) } : read;
     },
+    // Agents carry out the process's steps within their contracts; the supervisor prepares each decision.
+    agentStep: (agent, node, before, after, summary) => agentStep(from, agent as never, node.id, before, after, summary, now()),
+    // A test run of the process (on a scratch store) checks the contracts but asks no model and briefs no one.
+    ...(from === store ? { prepare: (a: Application) => prepareForDecision({ store, now, fetchImpl: opts.agentFetch }, a) } : {}),
   });
   const liveDef = () => store.process(DEFAULT_CATEGORY)?.live ?? null;
   const runLive = async (a: Application) => {
@@ -1124,6 +1137,9 @@ export function buildApp(opts: AppOptions) {
   app.post<{ Body: { def?: ProcessDef } }>("/office/processes/document", async (req, reply) => {
     const def = req.body?.def;
     if (!def || !Array.isArray(def.nodes) || !Array.isArray(def.edges) || def.nodes.length > 80) return bad(reply, "No process.");
+    // Its contract (Agent › Contracts, `step_documenter`): it suggests step names and comments, nothing else.
+    const allowed = mayWrite("step_documenter", ["step.name", "step.purpose"]);
+    if (!allowed.ok) return bad(reply, allowed.reason!, 403);
     return { suggestions: documentProcess(def, now().toISOString()), simulated: true };
   });
   /** What can write a process from a description: the simulated writer always, a live model only when a key is set. */
@@ -1371,8 +1387,94 @@ export function buildApp(opts: AppOptions) {
     await ontologyChanged();
     return { ok: true };
   });
-  // ---- Agents: the always-on pipeline (scheduled in server.ts) -------------------------
-  const agents = createAgentRunner({ store, now, fetchImpl: opts.agentFetch });
+  // ---- Ontology editor: pick an element, say what is wrong, accept, reject or refine the proposal ----------
+  const itemCounts = () => {
+    const m = new Map<string, number>();
+    for (const n of buildGraph(store, { cases: true, now: now() }).nodes) m.set(n.type, (m.get(n.type) ?? 0) + 1);
+    return m;
+  };
+  const ontologyView = () => {
+    const doc = ontology();
+    const counts = itemCounts();
+    return {
+      types: doc.ontology.types.map((t) => ({ ...t, count: counts.get(t.type) ?? 0 })),
+      relations: doc.ontology.relations,
+      contracts: doc.ontology.contracts ?? [],
+      packs: doc.ontology.packs ?? [],
+      files: doc.files,
+      officeFile: OFFICE_FILE,
+      error: doc.error,
+      llm: llmAvailable(),
+      proposals: [...store.ontologyProposals()].reverse().slice(0, 30),
+    };
+  };
+  const ask = (entity: string | null, turns: ProposalTurn[]) => propose(ontology().ontology, entity, turns, itemCounts(), { fetchImpl: opts.agentFetch, available: llmAvailable(), now: now() });
+  app.get("/office/ontology", async () => ontologyView());
+  app.post<{ Body: { entity?: string | null; message?: string } }>("/office/ontology/proposals", async (req, reply) => {
+    const message = String(req.body?.message ?? "").trim();
+    if (!message) return bad(reply, "Say what is wrong or missing.", 422);
+    const entity = req.body?.entity ? String(req.body.entity) : null;
+    if (entity && !ontology().ontology.types.some((t) => t.type === entity)) return bad(reply, "This element is not in the ontology.", 404);
+    const at = now().toISOString();
+    const turns: ProposalTurn[] = [{ at, role: "admin", by: req.staff!.name, text: message }];
+    const p: OntologyProposal = { id: randomUUID(), entity, status: "open", createdBy: req.staff!.name, createdAt: at, updatedAt: at, turns: [...turns, await ask(entity, turns)] };
+    store.putOntologyProposal(p);
+    return p;
+  });
+  const openProposal = (id: string, reply: FastifyReply) => {
+    const p = store.ontologyProposals().find((x) => x.id === id);
+    if (!p) return void bad(reply, "Proposal not found.", 404);
+    if (p.status !== "open") return void bad(reply, "This proposal is already decided.", 409);
+    return p;
+  };
+  app.post<{ Params: { id: string }; Body: { message?: string } }>("/office/ontology/proposals/:id/refine", async (req, reply) => {
+    const p = openProposal(req.params.id, reply);
+    if (!p) return reply;
+    const message = String(req.body?.message ?? "").trim();
+    if (!message) return bad(reply, "Say what should be different.", 422);
+    const turns: ProposalTurn[] = [...p.turns, { at: now().toISOString(), role: "admin", by: req.staff!.name, text: message }];
+    const next: OntologyProposal = { ...p, turns: [...turns, await ask(p.entity, turns)], updatedAt: now().toISOString() };
+    store.putOntologyProposal(next);
+    return next;
+  });
+  app.post<{ Params: { id: string } }>("/office/ontology/proposals/:id/reject", async (req, reply) => {
+    const p = openProposal(req.params.id, reply);
+    if (!p) return reply;
+    const next: OntologyProposal = { ...p, status: "rejected", decidedBy: req.staff!.name, decidedAt: now().toISOString(), updatedAt: now().toISOString() };
+    store.putOntologyProposal(next);
+    return next;
+  });
+  app.post<{ Params: { id: string } }>("/office/ontology/proposals/:id/accept", async (req, reply) => {
+    const p = openProposal(req.params.id, reply);
+    if (!p) return reply;
+    const last = p.turns.at(-1);
+    if (last?.role !== "ai" || !last.changes?.length) return bad(reply, "There is no proposal to accept yet.", 409);
+    // Applied again to the ontology as it is now: the files may have changed since the proposal was made.
+    const result = preview(last.changes, ontology().ontology, itemCounts());
+    if (result.problems.length) return bad(reply, `The proposal no longer fits the ontology: ${result.problems.join("; ")}`, 409);
+    if (result.applied.length) {
+      writeOffice(result.sections);
+      reloadOntology();
+    }
+    const at = now().toISOString();
+    const next: OntologyProposal = { ...p, status: "accepted", decidedBy: req.staff!.name, decidedAt: at, updatedAt: at, applied: { changes: result.applied, requests: result.requests.map(({ text: _t, ...r }) => r), file: OFFICE_FILE } };
+    store.putOntologyProposal(next);
+    if (result.applied.length) await watcher.run("event", { de: "Ontologie im Editor geändert", en: "Ontology changed in the editor" }, req.staff!.name);
+    return next;
+  });
+
+  // ---- Agents: they work inside the process; the scheduler (server.ts) only starts and refreshes -------
+  const agents = createAgentRunner({
+    store,
+    now,
+    fetchImpl: opts.agentFetch,
+    startProcess: async (a) => (liveDef() ? runLive(a) : null),
+    waitsForDecision: (a) => {
+      const def = liveDef();
+      if (!def || !a.flow) return !a.flow;
+      return def.nodes.find((n) => n.id === a.flow!.waiting)?.kind === "human_task";
+    },
+  });
   /** Called by the scheduler in server.ts, every couple of minutes. */
   app.post("/admin/agents/run", async () => agents.tick());
   /** What the agents hand to employees: cases to look at, cases ready for one click, cases waiting for the student. */

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { CASE_STATUSES, CONNECTORS, DEFAULT_CATEGORY, diffProcess, factCatalog, processDependencies, type Bilingual, type ProcessDef, type ProcessIssue, type StaffMember } from "@digieurope/shared";
-import { addCaseLayer, AGENTS } from "./caseLayer.js";
+import { addAgents, addCaseLayer, AGENTS, type FindingRef } from "./caseLayer.js";
 import { contractCoverage } from "./agentContract.js";
 import { allTemplates } from "./cases.js";
 import { missingInputs } from "./contracts.js";
@@ -20,8 +20,10 @@ export type ContextNodeType =
   | "office" | "person" | "process" | "rule" | "template" | "proposal" | "message" | "connector"
   | "catalog" | "peer" | "reference"
   | "step" | "action" | "field" | "data" | "role" | "team" | "source"
+  | "agent" | "knowledge"
   // Run time: checked and counted, not drawn (see caseLayer.ts).
-  | "case" | "applicant" | "parents" | "document" | "reading" | "result" | "decision" | "mail" | "agent" | "agent_run";
+  | "case" | "applicant" | "parents" | "document" | "reading" | "result" | "decision" | "mail" | "agent_run"
+  | "ontology_proposal" | "finding";
 export type Severity = "problem" | "warning" | "info";
 
 export interface ContextNode {
@@ -40,7 +42,9 @@ export type ContextEdgeKind =
   | "has_step" | "next" | "invokes" | "offers" | "needs" | "provides" | "has_field" | "reads" | "asks" | "routes_to"
   | "has_role" | "deputizes_for" | "based_on" | "implements" | "part_of" | "defines" | "maintains"
   | "filed_by" | "involves" | "follows" | "assigned_to" | "routed_to" | "answers" | "has_document" | "instance_of" | "has_value" | "of_field"
-  | "has_result" | "from_rule" | "has_decision" | "decided_by" | "rests_on" | "received" | "sent_by" | "has_run" | "run_by";
+  | "has_result" | "from_rule" | "has_decision" | "decided_by" | "rests_on" | "received" | "sent_by" | "has_run" | "run_by"
+  | "cites" | "asked_by" | "drafted_by" | "raised_by" | "owned_by"
+  | "works_in" | "assists_with" | "extracts_from" | "applies" | "answers_from" | "watches" | "confirmed_by";
 
 export interface ContextEdge {
   id: string;
@@ -125,7 +129,7 @@ export const processVersions = (store: Store) =>
 // ---- The graph ------------------------------------------------------------------------------------
 
 /** The design-time graph of the office. With `cases`, also the cases and what hangs off them (for checks and counts, not for drawing). */
-export function buildGraph(store: Store, opts: { cases?: boolean; now?: Date } = {}): ContextGraph {
+export function buildGraph(store: Store, opts: { cases?: boolean; now?: Date; findings?: FindingRef[] } = {}): ContextGraph {
   const nodes = new Map<string, ContextNode>();
   const edges: ContextEdge[] = [];
   const seen = new Set<string>();
@@ -219,7 +223,8 @@ export function buildGraph(store: Store, opts: { cases?: boolean; now?: Date } =
     add((d) => d.systems, "connector", "calls");
   }
   extendGraph(store, nodes, edge);
-  if (opts.cases) addCaseLayer(store, nodes, edge, opts.now ?? new Date());
+  addAgents(nodes, edge);
+  if (opts.cases) addCaseLayer(store, nodes, edge, opts.now ?? new Date(), opts.findings);
   return { nodes: [...nodes.values()], edges };
 }
 
@@ -282,7 +287,7 @@ export class Watcher {
     const last = this.runs.at(-1) ?? null;
     return {
       graph: { nodes: graph.nodes.map((n) => (sev.has(n.id) ? { ...n, severity: sev.get(n.id) } : n)), edges: graph.edges },
-      schema: schemaView(buildGraph(this.deps.store, { cases: true, now: this.deps.now() })),
+      schema: schemaView(buildGraph(this.deps.store, { cases: true, now: this.deps.now(), findings: [...this.findings.values()] })),
       findings: [...this.findings.values()].sort((x, y) => RANK[y.severity] - RANK[x.severity] || x.firstSeen.localeCompare(y.firstSeen)),
       resolved: [...this.resolved].reverse().slice(0, 12),
       runs: [...this.runs].reverse(),
@@ -526,6 +531,15 @@ export class Watcher {
         detail: same(`${(cov.hasTable ? cov.missing : AGENTS).join(", ")}: they change nothing and use no language model, so every case goes to a person.`),
         recommendation: b("Unter „Agent“ eine Zeile in der Tabelle **Contracts** ergänzen.", "Add a row to the **Contracts** table under “Agent”."),
         subjects: [], affects: [], owner: ppl.ref(ppl.admin),
+      });
+    }
+    for (const w of cov.wrongKind) {
+      out.push({
+        id: `contract-kind:${w.agent}`, kind: "contract", severity: "warning",
+        title: b(`„${w.agent}“: Art im Code und in der Ontologie verschieden`, `“${w.agent}”: kind differs between the code and the ontology`),
+        detail: same(`docs/ontology/: ${w.file}; code: ${w.code}.`),
+        recommendation: b("Die Spalte „Kind“ seines Vertrags anpassen.", "Correct the Kind column of its contract."),
+        subjects: [`agent:${w.agent}`], affects: [], owner: ppl.ref(ppl.admin),
       });
     }
     if (cov.unknown.length) {

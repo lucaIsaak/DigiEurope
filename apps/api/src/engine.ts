@@ -7,6 +7,7 @@ import {
   extractPicks,
   outputsOfNode,
   parseNumber,
+  performerOf,
   parsePicks,
   type OutputType,
   randomOfShape,
@@ -69,6 +70,14 @@ export interface EngineCtx {
   http?: (req: HttpRequest) => Promise<HttpResponse>;
   /** Told when the process changes a case's status, so the change can be checked against docs/ontology/. */
   onStatus?: (app: Application, to: CaseStatus) => void;
+  /**
+   * Told after every step an agent carried out (see performerOf), with the case before and after it. Returns the case
+   * to go on with (with the agent's run recorded), or why the agent may not make that change: then the step is undone
+   * and the process stops there, for a person.
+   */
+  agentStep?: (agent: string, node: FlowNode, before: Application, after: Application, summary: string) => { app: Application } | { refused: string };
+  /** Before a person decides or checks fields, the supervisor prepares the case: names, proposed amount, briefing, stage. */
+  prepare?: (app: Application) => Promise<Application>;
   /** In a test run a timer does not hold the process back. */
   instantWaits?: boolean;
   /** Where random values come from (0 to 1). Tests set it; otherwise it is the system's. */
@@ -299,6 +308,7 @@ async function execute(def: ProcessDef, start: string, input: Application, ctx: 
       current = undefined;
     };
     let handle = "out";
+    const before = app;
     try {
       switch (node.kind) {
         case "trigger": {
@@ -359,6 +369,8 @@ async function execute(def: ProcessDef, start: string, input: Application, ctx: 
           break;
         }
         case "review_fields": {
+          // A person takes over here too: the supervisor prepares the case for them first.
+          if (ctx.prepare) app = await ctx.prepare(app);
           const r = ctx.review?.(app);
           out("review_list", r?.list ?? "");
           out("review_details", r?.details ?? "");
@@ -581,6 +593,7 @@ async function execute(def: ProcessDef, start: string, input: Application, ctx: 
           break;
         }
         case "human_task":
+          if (ctx.prepare) app = await ctx.prepare(app);
           waiting = node.id;
           briefing = F(textOf(node, "instruction", app), "instruction").trim() || undefined;
           entry(`Waiting for the caseworker${briefing ? `: ${briefing}` : ""}`);
@@ -597,6 +610,17 @@ async function execute(def: ProcessDef, start: string, input: Application, ctx: 
       continue;
     }
     if (current === undefined) continue;
+    // A step done by an agent counts only if its contract allows every change it made.
+    const by = performerOf(node);
+    if (by.kind === "agent" && ctx.agentStep) {
+      const done = ctx.agentStep(by.agent, node, before, app, log[log.length - 1]?.note ?? stepName(node));
+      if ("refused" in done) {
+        app = before;
+        fail(done.refused);
+        continue;
+      }
+      app = done.app;
+    }
     const target = next(node.id, handle);
     if (!target) {
       fail(`The output “${handle}” of “${stepName(node)}” is not connected to anything.`);

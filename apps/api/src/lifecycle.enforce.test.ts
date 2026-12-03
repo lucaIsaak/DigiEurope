@@ -35,15 +35,14 @@ async function portalCase(s: ReturnType<typeof setup>) {
 }
 
 describe("enforcing the Case lifecycle", () => {
-  it("an agent does not make a status change the ontology does not give it, and hands the case to an employee", async () => {
+  it("an agent does not make a status change the ontology does not give it: the step is undone and a person takes over", async () => {
     const s = setup();
     const id = await portalCase(s);
     await s.office({ method: "POST", url: "/admin/agents/run" });
     const a = s.store.get(id)!;
     expect(a.status).toBe("submitted");
     expect(a.outbox ?? []).toEqual([]);
-    expect(a.agent?.stage).toBe("needs_employee");
-    expect(a.agent?.escalation?.reasons.join(" ")).toMatch(/may not change the status from submitted to info_requested/);
+    expect(a.flow).toMatchObject({ failed: true, error: { message: expect.stringMatching(/correspondence agent may not change the status from submitted to info_requested/) } });
     expect(s.store.violations()).toEqual([]);
   });
 

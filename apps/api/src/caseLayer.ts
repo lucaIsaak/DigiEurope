@@ -1,4 +1,6 @@
-import { DEFAULT_CATEGORY, type AgentRun, type Bilingual } from "@digieurope/shared";
+import { DEFAULT_CATEGORY, KNOWLEDGE, type Bilingual } from "@digieurope/shared";
+import { ALL_AGENTS, CASE_AGENTS, contractOf, kindOf, type AgentName } from "./agentContract.js";
+import { ontology } from "./ontologyDoc.js";
 import { checksFor } from "./cases.js";
 import type { ContextEdgeKind, ContextNode } from "./context.js";
 import type { Store } from "./store.js";
@@ -14,14 +16,75 @@ type EdgeFn = (source: string, target: string, kind: ContextEdgeKind) => void;
 const b = (de: string, en: string): Bilingual => ({ de, en });
 const same = (x: string): Bilingual => ({ de: x, en: x });
 
-export const AGENTS: AgentRun["agent"][] = ["intake", "verification", "rules", "allocation", "supervisor", "correspondence"];
+/** Every agent and assistant: each has a node in the setup graph (see addAgents), and needs a contract in the ontology. */
+export const AGENTS: AgentName[] = ALL_AGENTS;
 
-export function addCaseLayer(store: Store, nodes: Map<string, ContextNode>, edge: EdgeFn, now: Date) {
+/**
+ * The agents and assistants, part of the setup like the people: what each works on, and for an assistant the role
+ * that confirms what it proposes. Also the knowledge entries the student assistant answers from, with their sources.
+ */
+export function addAgents(nodes: Map<string, ContextNode>, edge: EdgeFn) {
+  const add = (n: ContextNode) => {
+    if (!nodes.has(n.id)) nodes.set(n.id, n);
+  };
+  for (const a of AGENTS) add({ id: `agent:${a}`, type: "agent", label: same(a.replace(/_/g, " ")), sub: kindOf(a) === "autonomous" ? b("Autonomer Agent", "Autonomous agent") : b("Assistent", "Assistant") });
+  for (const k of KNOWLEDGE) {
+    add({ id: `knowledge:${k.id}`, type: "knowledge", label: k.question, sub: same(k.source.label) });
+    const sid = `source:${k.source.label}`;
+    add({ id: sid, type: "source", label: same(k.source.label), sub: same(k.source.url) });
+    edge(`knowledge:${k.id}`, sid, "cites");
+    edge("agent:student_assistant", `knowledge:${k.id}`, "answers_from");
+  }
+  const all = [...nodes.values()];
+  const ids = (type: ContextNode["type"], pick: (n: ContextNode) => boolean = () => true) => all.filter((n) => n.type === type && pick(n)).map((n) => n.id);
+  const liveProcesses = ids("process", (n) => n.state !== "draft");
+  for (const a of CASE_AGENTS) for (const p of liveProcesses) edge(`agent:${a}`, p, "works_in");
+  for (const a of ["process_writer", "builder_assistant", "step_documenter"]) for (const p of ids("process")) edge(`agent:${a}`, p, "assists_with");
+  for (const t of ids("template")) edge("agent:reader", t, "extracts_from");
+  for (const r of ids("rule", (n) => n.state !== "draft" && n.state !== "paused")) edge("agent:rules", r, "applies");
+  edge("agent:watcher", "office", "watches");
+  // The role named in "Confirmed by", if someone holds it here.
+  const roleOf: Record<string, string> = { "process designer": "role:designer", administrator: "role:admin" };
+  const o = ontology().ontology;
+  for (const a of AGENTS) {
+    const by = contractOf(a, o)?.confirmedBy;
+    const role = by ? roleOf[by.toLowerCase()] : undefined;
+    if (role) edge(`agent:${a}`, role, "confirmed_by");
+  }
+}
+
+/** A finding of the watcher, as much as the graph needs of it. */
+export interface FindingRef {
+  id: string;
+  title: Bilingual;
+  severity: string;
+  owner: { id: string } | null;
+}
+
+export function addCaseLayer(store: Store, nodes: Map<string, ContextNode>, edge: EdgeFn, now: Date, findings: FindingRef[] = []) {
   const add = (n: ContextNode) => {
     if (!nodes.has(n.id)) nodes.set(n.id, n);
   };
   const staffByName = new Map(store.staff().map((m) => [m.name, m.id]));
-  for (const a of AGENTS) add({ id: `agent:${a}`, type: "agent", label: same(a), sub: b("Agent", "Agent") });
+  // Changes to the ontology asked for in the editor: who asked, who decided, drafted by the ontology editor.
+  const person = (name?: string) => (name ? staffByName.get(name) : undefined);
+  for (const p of store.ontologyProposals()) {
+    const pid = `ontology_proposal:${p.id}`;
+    add({ id: pid, type: "ontology_proposal", label: same(p.turns[0]?.text.slice(0, 80) ?? p.id), sub: same(p.status), state: p.status });
+    const asked = person(p.createdBy);
+    if (asked) edge(pid, `person:${asked}`, "asked_by");
+    const decided = person(p.decidedBy);
+    if (decided) edge(pid, `person:${decided}`, "decided_by");
+    edge(pid, "agent:ontology_editor", "drafted_by");
+  }
+
+  // The watcher's open findings, each with the person who should act on it.
+  for (const f of findings) {
+    const fid = `finding:${f.id}`;
+    add({ id: fid, type: "finding", label: f.title, sub: same(f.severity), state: f.severity });
+    edge(fid, "agent:watcher", "raised_by");
+    if (f.owner) edge(fid, `person:${f.owner.id}`, "owned_by");
+  }
 
   for (const app of store.list()) {
     const cid = `case:${app.id}`;

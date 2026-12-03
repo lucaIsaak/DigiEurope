@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Bilingual } from "@digieurope/shared";
@@ -68,6 +68,10 @@ export interface AgentContract {
   writes: string[];
   model: boolean;
   handsOver: string;
+  /** Who confirms what it produces, for an assistant that only proposes (for example "process designer"). Empty: it acts within its contract. */
+  confirmedBy: string;
+  /** autonomous: starts by itself and acts within its contract. assistant: a person asks it, and it only proposes or answers. Empty if not given. */
+  kind: "autonomous" | "assistant" | "";
   /** The files the contract comes from: the core, and the packs that add to it. */
   layers: string[];
 }
@@ -94,7 +98,8 @@ const isSeparator = (line: string) => /^\|?\s*:?-{3,}/.test(line.trim());
 const unticked = (x: string) => x.replace(/^`|`$/g, "").trim();
 
 type Rows = { cells: string[]; at: string; layer: string }[];
-interface Raw {
+/** One `##` section of a file, as written. */
+export interface Raw {
   heading: string;
   at: string;
   layer: string;
@@ -117,7 +122,7 @@ export interface OntologyFile {
 }
 
 /** Reads the sections of one file. */
-function readSections(file: OntologyFile, single: boolean): Raw[] {
+export function readSections(file: OntologyFile, single: boolean): Raw[] {
   const raws: Raw[] = [];
   let cur: Raw | null = null;
   let table: "fields" | "relations" | "states" | "transitions" | "contracts" | null = null;
@@ -169,7 +174,7 @@ export function parseOntology(text: string): Ontology {
  */
 export function parseOntologyFiles(files: OntologyFile[]): Ontology {
   const o = build(files.flatMap((f) => readSections(f, false)));
-  const packs = files.slice(1).map((f) => ({ name: f.name, title: /^#\s+Pack:\s*(.+?)\s*$/m.exec(f.text)?.[1] ?? f.name }));
+  const packs = files.slice(1).filter((f) => f.name !== OFFICE_LAYER).map((f) => ({ name: f.name, title: /^#\s+Pack:\s*(.+?)\s*$/m.exec(f.text)?.[1] ?? f.name }));
   return packs.length ? { ...o, packs } : o;
 }
 
@@ -188,6 +193,8 @@ function build(raws: Raw[]): Ontology {
     }
     target.relations.push(...x.relations);
     target.contracts.push(...x.contracts);
+    // The prose of an extension adds to the description, so a pack or the office can say what is different there.
+    target.description.push(...x.description);
   }
 
   const byName = new Map<string, Raw>();
@@ -292,9 +299,11 @@ function agentContracts(entities: Raw[], types: EntityType[], problems: string[]
   const seen = new Set<string>();
   for (const row of owners.flatMap((r) => r.contracts)) {
     const where = `${row.at} (Contracts)`;
-    const [agent, reads, writes, model, handsOver] = row.cells.map((c) => c ?? "");
+    const [agent, reads, writes, model, handsOver, confirmedBy, kindCell] = row.cells.map((c) => c ?? "");
+    const kind = String(kindCell ?? "").trim().toLowerCase();
+    if (kind && kind !== "autonomous" && kind !== "assistant") problems.push(`${where}: Kind must be autonomous or assistant`);
     const id = unticked(agent ?? "");
-    if (!/^[a-z][a-z0-9_]*$/.test(id)) { problems.push(`${where}: agent "${agent}" needs an id like \`intake\``); continue; }
+    if (!/^[a-z][a-z0-9_]*$/.test(id)) { problems.push(`${where}: agent "${agent}" needs an id like \`reader\``); continue; }
     if (seen.has(`${row.layer}:${id}`)) problems.push(`${where}: \`${id}\` has two contracts; put everything in one row`);
     seen.add(`${row.layer}:${id}`);
     const list = (x: string | undefined, col: string) => {
@@ -304,7 +313,7 @@ function agentContracts(entities: Raw[], types: EntityType[], problems: string[]
     };
     const m = String(model ?? "").trim().toLowerCase();
     if (m !== "yes" && m !== "no") problems.push(`${where}: Model must be yes or no`);
-    const next: AgentContract = { agent: id, reads: list(reads, "Reads"), writes: list(writes, "Writes"), model: m === "yes", handsOver: String(handsOver ?? "").trim(), layers: [row.layer] };
+    const next: AgentContract = { agent: id, reads: list(reads, "Reads"), writes: list(writes, "Writes"), model: m === "yes", handsOver: String(handsOver ?? "").trim(), confirmedBy: unticked(String(confirmedBy ?? "")).replace(/^[—-]$/, ""), kind: kind === "autonomous" || kind === "assistant" ? kind : "", layers: [row.layer] };
     const prev = out.find((c) => c.agent === id);
     if (!prev) out.push(next);
     else {
@@ -313,8 +322,15 @@ function agentContracts(entities: Raw[], types: EntityType[], problems: string[]
       prev.writes = [...new Set([...prev.writes, ...next.writes])];
       prev.model ||= next.model;
       prev.handsOver = [prev.handsOver, next.handsOver].filter(Boolean).join(" ");
+      prev.confirmedBy ||= next.confirmedBy;
+      prev.kind ||= next.kind;
       prev.layers = [...new Set([...prev.layers, row.layer])];
     }
+  }
+  // The kind has to fit the rest of the row.
+  for (const c of out) {
+    if (c.kind === "autonomous" && c.confirmedBy) problems.push(`Contracts: \`${c.agent}\` is autonomous, so nobody confirms its work; clear "Confirmed by" or make it an assistant`);
+    if (c.kind === "assistant" && c.writes.length && !c.confirmedBy) problems.push(`Contracts: the assistant \`${c.agent}\` writes ${c.writes.join(", ")}, so "Confirmed by" must name who decides`);
   }
   return out;
 }
@@ -325,11 +341,20 @@ function agentContracts(entities: Raw[], types: EntityType[], problems: string[]
 export const ONTOLOGY_DIR = process.env.ONTOLOGY_DIR ?? fileURLToPath(new URL("../../../docs/ontology/", import.meta.url));
 /** The packs this installation uses, in order. Each is `packs/<name>.md`. */
 export const ontologyPacks = (): string[] => (process.env.ONTOLOGY_PACKS ?? "bafoeg-abroad").split(",").map((x) => x.trim()).filter(Boolean);
-/** The files read, core first. */
-export const ontologyFiles = (dir = ONTOLOGY_DIR): { name: string; path: string }[] => [
+/** The layer an organisation's administrators change through the editor (ontologyEdit.ts). Read last, if it exists. */
+export const OFFICE_LAYER = "office";
+/** The files read, core first and the office's own last. The office file is optional. */
+export const ontologyFiles = (dir = ONTOLOGY_DIR): { name: string; path: string; optional?: boolean }[] => [
   { name: "core", path: join(dir, "core.md") },
   ...ontologyPacks().map((p) => ({ name: p, path: join(dir, "packs", `${p}.md`) })),
+  { name: OFFICE_LAYER, path: join(dir, `${OFFICE_LAYER}.md`), optional: true },
 ];
+/** The files of a folder with their text; a missing optional file is left out. `replace` swaps in a text by layer name. */
+export function ontologyTexts(dir = ONTOLOGY_DIR, replace: Record<string, string> = {}): OntologyFile[] {
+  return ontologyFiles(dir)
+    .filter((f) => !f.optional || f.name in replace || existsSync(f.path))
+    .map((f) => ({ name: f.name, text: replace[f.name] ?? readFileSync(f.path, "utf8") }));
+}
 /** For messages: where the ontology lives, relative to the repository. */
 export const ONTOLOGY_LABEL = "docs/ontology/";
 
@@ -341,7 +366,7 @@ let stamp = "";
 /** Reads the files again. Returns whether something changed (a new valid version, or a new error). */
 /** Reads and merges the core and the active packs of a folder. Throws OntologyError. */
 export function readOntologyDir(dir = ONTOLOGY_DIR): Ontology {
-  return parseOntologyFiles(ontologyFiles(dir).map((f) => ({ name: f.name, text: readFileSync(f.path, "utf8") })));
+  return parseOntologyFiles(ontologyTexts(dir));
 }
 
 export function reloadOntology(dir = ONTOLOGY_DIR): boolean {
@@ -376,5 +401,5 @@ export function ontology(): { ontology: Ontology; error: string[] | null; loaded
     stamp = now;
     changed = reloadOntology() && !first;
   }
-  return { ontology: current, error, loadedAt, file: ONTOLOGY_LABEL, files: files.map((f) => f.name), changed };
+  return { ontology: current, error, loadedAt, file: ONTOLOGY_LABEL, files: files.filter((f) => !f.optional || existsSync(f.path)).map((f) => f.name), changed };
 }

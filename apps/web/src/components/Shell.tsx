@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BarChart3, Check, Clock, FileStack, FlaskConical, FolderTree, Globe, Inbox, KeyRound, LogOut, Moon, Network, RotateCcw, ShieldCheck, SlidersHorizontal, Sun, Workflow, ArrowUpRight, Zap, type LucideIcon } from "lucide-react";
+import { BarChart3, Check, Clock, Eye, FileStack, FlaskConical, FolderTree, Globe, Hammer, Inbox, KeyRound, LogOut, Moon, Network, RotateCcw, Settings, ShieldCheck, SlidersHorizontal, Sun, Workflow, ArrowUpRight, Zap, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -30,6 +30,16 @@ const STUDENT_NAV: [string, MessageKey][] = [["/", "nav.start"], ["/status", "na
 const OFFICE_NAV: [string, MessageKey][] = [["/office", "office.nav.inbox"], ["/office/rules", "office.nav.rules"], ["/office/inputs", "office.nav.inputs"], ["/office/insights", "office.nav.insights"]];
 
 type NavItem = { href: string; key: MessageKey; icon: LucideIcon; show: boolean };
+/**
+ * The office has three areas and an admin corner. The top bar shows the areas; inside an area with more than one
+ * page, a second row shows its pages.
+ *
+ * - Cases: where cases are worked on.
+ * - Build: the process is the plan, templates and rules are its building blocks.
+ * - Oversee: the context model (graph, schema, ontology, findings) and the figures.
+ * - Admin (gear): access and settings.
+ */
+type Area = { id: "work" | "build" | "oversee" | "admin"; key: MessageKey; icon: LucideIcon; items: NavItem[] };
 
 /** A small popover menu: closes on outside click and on Escape. */
 function Menu({ button, label, children, align = "right" }: { button: ReactNode; label: string; children: (close: () => void) => ReactNode; align?: "left" | "right" }) {
@@ -97,22 +107,39 @@ function OfficeShell({ children, current, oversight }: { children: ReactNode; cu
   };
   const [busy, setBusy] = useState(false);
   if (!staff) return null;
-  const items: NavItem[] = oversight
-    ? [{ href: "/oversight", key: "oversight.nav.catalogue", icon: FolderTree, show: true }]
+  const areas: Area[] = oversight
+    ? [{ id: "work", key: "oversight.nav.catalogue", icon: FolderTree, items: [{ href: "/oversight", key: "oversight.nav.catalogue", icon: FolderTree, show: true }] }]
     : [
-        { href: "/office", key: "office.nav.inbox", icon: Inbox, show: true },
-        { href: "/office/processes", key: "office.nav.builder", icon: Workflow, show: canBuild },
-        { href: "/office/templates", key: "office.nav.templates", icon: FileStack, show: canBuild || Boolean(staff.canApproveTemplates) },
-        { href: "/office/rules", key: "office.nav.rules", icon: ShieldCheck, show: true },
-        { href: "/office/insights", key: "office.nav.insights", icon: BarChart3, show: true },
-        { href: "/office/context", key: "office.nav.context", icon: Network, show: true },
-        { href: "/office/staff", key: "office.nav.staff", icon: KeyRound, show: staff.isAdmin },
-        { href: "/office/settings", key: "office.nav.settings", icon: SlidersHorizontal, show: staff.isAdmin || Boolean(staff.canApproveTemplates) },
-      ];
+        { id: "work", key: "office.area.work", icon: Inbox, items: [{ href: "/office", key: "office.nav.inbox", icon: Inbox, show: true }] },
+        {
+          id: "build", key: "office.area.build", icon: Hammer, items: [
+            { href: "/office/processes", key: "office.nav.builder", icon: Workflow, show: canBuild },
+            { href: "/office/templates", key: "office.nav.templates", icon: FileStack, show: canBuild || Boolean(staff.canApproveTemplates) },
+            { href: "/office/rules", key: "office.nav.rules", icon: ShieldCheck, show: true },
+          ],
+        },
+        {
+          id: "oversee", key: "office.area.oversee", icon: Eye, items: [
+            { href: "/office/context", key: "office.nav.context", icon: Network, show: true },
+            { href: "/office/insights", key: "office.nav.insights", icon: BarChart3, show: true },
+          ],
+        },
+        {
+          id: "admin", key: "office.area.admin", icon: Settings, items: [
+            { href: "/office/staff", key: "office.nav.staff", icon: KeyRound, show: staff.isAdmin },
+            { href: "/office/settings", key: "office.nav.settings", icon: SlidersHorizontal, show: staff.isAdmin || Boolean(staff.canApproveTemplates) },
+          ],
+        },
+      ].map((a) => ({ ...a, items: a.items.filter((i) => i.show) } as Area)).filter((a) => a.items.length > 0);
   const active = (href: string) => current === href || (href === "/office/processes" && current.startsWith("/office/builder")) || (href !== "/office" && href !== "/oversight" && current.startsWith(href)) || (href === "/office" && current.startsWith("/office/cases"));
+  const area = areas.find((a) => a.items.some((i) => active(i.href)));
+  const count = (a: Area) => a.items.reduce((n, i) => n + (badge[i.href] ?? 0), 0);
+  const admin = areas.find((a) => a.id === "admin");
+  // The process editor uses the whole height; its area is shown in the top bar only.
+  const subnav = area && area.items.length > 1 && !current.startsWith("/office/builder");
   const initials = staff.name.replace(/^(Frau|Herr)\s+/, "").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   return (
-    <div className="office-shell">
+    <div className={`office-shell${subnav ? " has-subnav" : ""}`}>
       <header className="topbar">
         <Link href={oversight ? "/oversight" : "/office"} className="topbar-brand">
           <span className="brand-mark" aria-hidden>SM</span>
@@ -122,15 +149,20 @@ function OfficeShell({ children, current, oversight }: { children: ReactNode; cu
           </span>
         </Link>
         <nav className="topbar-nav" aria-label="Main">
-          {items.filter((i) => i.show).map((i) => (
-            <Link key={i.href} href={i.href} aria-current={active(i.href) ? "page" : undefined}>
-              <i.icon size={16} strokeWidth={2} />
-              <span>{t(i.key)}</span>
-              {badge[i.href] ? <span className="count" aria-label={`${badge[i.href]}`}>{badge[i.href]}</span> : null}
+          {areas.filter((a) => a.id !== "admin").map((a) => (
+            <Link key={a.id} href={a.items[0]!.href} aria-current={area?.id === a.id ? "page" : undefined}>
+              <a.icon size={16} strokeWidth={2} />
+              <span>{t(a.key)}</span>
+              {count(a) ? <span className="count" aria-label={`${count(a)}`}>{count(a)}</span> : null}
             </Link>
           ))}
         </nav>
         <div className="topbar-end">
+          {admin && (
+            <Link href={admin.items[0]!.href} className={`topbar-icon${area?.id === "admin" ? " on" : ""}`} aria-current={area?.id === "admin" ? "page" : undefined} aria-label={t(admin.key)} title={t(admin.key)}>
+              <Settings size={17} />
+            </Link>
+          )}
           <LanguageMenu />
           <Menu
             label={t("account.label")}
@@ -189,6 +221,18 @@ function OfficeShell({ children, current, oversight }: { children: ReactNode; cu
           </Menu>
         </div>
       </header>
+      {subnav && (
+        <nav className="subnav" aria-label={t(area.key)}>
+          <span className="subnav-area">{t(area.key)}</span>
+          {area.items.map((i) => (
+            <Link key={i.href} href={i.href} aria-current={active(i.href) ? "page" : undefined}>
+              <i.icon size={15} strokeWidth={2} />
+              <span>{t(i.key)}</span>
+              {badge[i.href] ? <span className="count" aria-label={`${badge[i.href]}`}>{badge[i.href]}</span> : null}
+            </Link>
+          ))}
+        </nav>
+      )}
       <main id="main" className="office-main">{children}</main>
     </div>
   );

@@ -1,3 +1,5 @@
+import { maySend, mayWrite, ontologyExtract } from "./agentContract.js";
+import { LLM_KEYS, chatText, llmAvailable, llmModel, type LlmMessage } from "./llm.js";
 import { NODE_CATALOG, applyEdit, draftToProcess, editPrompt, generationPrompt, interpretEdit, parseDraft, parseEdit, simulateDraft, type Bilingual, type ConfigValue, type EditOp, type FlowEdge, type FlowNode, type GeneratedProcess, type Graph, type NodeKind, type SummaryLine } from "@digieurope/shared";
 
 export type GenerateMode = "simulated" | "live";
@@ -9,8 +11,19 @@ export interface GenerateResult extends GeneratedProcess {
   fellBack?: string;
 }
 
-export const liveProcessAiAvailable = () => Boolean(process.env.ANTHROPIC_API_KEY);
-export const processAiModel = () => process.env.PROCESS_AI_MODEL ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
+export const liveProcessAiAvailable = () => llmAvailable();
+export const processAiModel = () => llmModel("strong");
+
+/** What the process writer and the builder assistant send and write, in the ontology's words (Agent › Contracts). */
+const DESIGN_READS = ["process", "step", "rule", "template", "message", "connector", "team"];
+/** Why an assistant may not do this with a model, according to its contract; null when it may. */
+function refused(agent: "process_writer" | "builder_assistant", writes: string[]): string | null {
+  const send = maySend(agent, DESIGN_READS);
+  if (!send.ok) return send.reason!;
+  const write = mayWrite(agent, writes);
+  return write.ok ? null : write.reason!;
+}
+const withExtract = (agent: "process_writer" | "builder_assistant", system: string) => `${ontologyExtract(agent, DESIGN_READS)}\n\nYOUR TASK:\n${system}`;
 
 /**
  * Optional live writer. The model only proposes a draft in the vocabulary of the builder; the draft then goes through the
@@ -19,20 +32,15 @@ export const processAiModel = () => process.env.PROCESS_AI_MODEL ?? process.env.
  * Any failure falls back to the simulated writer.
  */
 export async function generateLive(description: string, fetchImpl: typeof fetch = fetch): Promise<GenerateResult> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return { ...draftToProcess(simulateDraft(description)), mode: "simulated", fellBack: "No ANTHROPIC_API_KEY is set." };
-  const system = generationPrompt();
-  const messages: { role: "user" | "assistant"; content: string }[] = [{ role: "user", content: description.slice(0, 4000) }];
+  if (!llmAvailable()) return { ...draftToProcess(simulateDraft(description)), mode: "simulated", fellBack: `No language model key is set (${LLM_KEYS}).` };
+  const no = refused("process_writer", ["process", "step"]);
+  if (no) return { ...draftToProcess(simulateDraft(description)), mode: "simulated", fellBack: no };
+  const system = withExtract("process_writer", generationPrompt());
+  const messages: LlmMessage[] = [{ role: "user", content: description.slice(0, 4000) }];
   const ask = async (): Promise<string> => {
-    const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: processAiModel(), max_tokens: 4000, system, messages }),
-      signal: AbortSignal.timeout(40_000),
-    });
-    if (!res.ok) throw new Error(`The AI service answered with status ${res.status}.`);
-    const body = (await res.json()) as { content?: { type: string; text?: string }[] };
-    return body.content?.find((c) => c.type === "text")?.text ?? "";
+    const r = await chatText({ system, messages, tier: "strong", maxTokens: 4000 }, fetchImpl);
+    if ("error" in r) throw new Error(r.error);
+    return r.text;
   };
   try {
     let text = await ask();
@@ -108,22 +116,17 @@ export function assistSimulated(message: string, g: Graph, lang: "de" | "en"): A
 }
 
 export async function assistLive(message: string, g: Graph, lang: "de" | "en", history: { role: "user" | "assistant"; content: string }[], fetchImpl: typeof fetch = fetch): Promise<AssistResult> {
-  const key = process.env.ANTHROPIC_API_KEY;
   const fallback = (why: string): AssistResult => ({ ...assistSimulated(message, g, lang), fellBack: why });
-  if (!key) return fallback("No ANTHROPIC_API_KEY is set.");
+  if (!llmAvailable()) return fallback(`No language model key is set (${LLM_KEYS}).`);
+  const no = refused("builder_assistant", ["step"]);
+  if (no) return fallback(no);
   // Questions about the process (explain, check, describe) are answered by the same code in both modes: they need no model.
   const local = interpretEdit(message, g);
   if (local.summary || local.action || (local.ops.length === 0 && /\b(?:mistakes?|wrong|errors?)\b/i.test(message))) return { ...assistSimulated(message, g, lang), mode: "live" };
   try {
-    const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: processAiModel(), max_tokens: 1500, system: `${editPrompt(g)}\nReply in ${lang === "de" ? "German" : "English"}.`, messages: [...history.slice(-8), { role: "user", content: message.slice(0, 1500) }] }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error(`The AI service answered with status ${res.status}.`);
-    const body = (await res.json()) as { content?: { type: string; text?: string }[] };
-    const parsed = parseEdit(body.content?.find((c) => c.type === "text")?.text ?? "");
+    const answer = await chatText({ system: withExtract("builder_assistant", `${editPrompt(g)}\nReply in ${lang === "de" ? "German" : "English"}.`), messages: [...history.slice(-8), { role: "user", content: message.slice(0, 1500) }], tier: "strong", maxTokens: 1500, timeoutMs: 30_000 }, fetchImpl);
+    if ("error" in answer) throw new Error(answer.error);
+    const parsed = parseEdit(answer.text);
     if (!parsed) throw new Error("The answer was not usable.");
     const r = reviewOps(g, parsed.ops);
     return { reply: parsed.reply || (lang === "de" ? "Das würde ich ändern:" : "Here is what I would change:"), changes: r?.changes ?? [], skipped: r?.skipped ?? [], ops: parsed.ops, unmapped: [], mode: "live" };

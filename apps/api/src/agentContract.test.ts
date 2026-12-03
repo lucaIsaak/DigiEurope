@@ -40,7 +40,7 @@ afterEach(() => {
 describe("agent contracts in the ontology", () => {
   it("reads one contract per agent, with entities and fields, and — for none", () => {
     const o = parseOntology(doc("| `intake` | `agent`, `agent.name` | — | yes | unreadable |"));
-    expect(o.contracts).toEqual([{ agent: "intake", reads: ["agent", "agent.name"], writes: [], model: true, handsOver: "unreadable", layers: ["ontology"] }]);
+    expect(o.contracts).toEqual([{ agent: "intake", reads: ["agent", "agent.name"], writes: [], model: true, handsOver: "unreadable", confirmedBy: "", kind: "", layers: ["ontology"] }]);
   });
 
   it("names unknown items, fields, a bad model column, a repeated agent and a table in the wrong place", () => {
@@ -49,22 +49,27 @@ describe("agent contracts in the ontology", () => {
     expect(() => parseOntology(doc("| `intake` | — | — | maybe | x |"))).toThrow(/Model must be yes or no/);
     expect(() => parseOntology(doc("| `intake` | — | — | no | x |\n| `intake` | — | — | no | x |"))).toThrow(/two contracts/);
     expect(() => parseOntology(doc("| `intake` | — | — | no | x |", "robot"))).toThrow(/only the Agent entity/);
+    // The kind has to fit: nobody confirms an autonomous agent; an assistant that changes something names who decides.
+    expect(() => parseOntology(doc("| `intake` | — | — | no | x | — | robot |"))).toThrow(/Kind must be autonomous or assistant/);
+    expect(() => parseOntology(doc("| `intake` | — | — | no | x | administrator | autonomous |"))).toThrow(/is autonomous, so nobody confirms/);
+    expect(() => parseOntology(doc("| `intake` | — | `agent.name` | no | x | — | assistant |"))).toThrow(/the assistant `intake` writes agent.name, so "Confirmed by" must name who decides/);
+    expect(parseOntology(doc("| `helper` | `agent` | — | yes | x | — | assistant |")).contracts![0]).toMatchObject({ kind: "assistant", confirmedBy: "" });
   });
 
   it("every agent in the code has a contract in the repo, and only they do", () => {
-    expect(contractCoverage(AGENTS, REPO)).toEqual({ hasTable: true, missing: [], unknown: [] });
+    expect(contractCoverage(AGENTS, REPO)).toEqual({ hasTable: true, missing: [], unknown: [], wrongKind: [] });
   });
 
   it("only what the contract lists may be written or sent; no contract means nothing", () => {
     expect(mayWrite("correspondence", ["mail", "case.status"], REPO).ok).toBe(true);
-    expect(mayWrite("intake", ["document.kind", "reading"], REPO).ok).toBe(true);
+    expect(mayWrite("reader", ["document.kind", "reading"], REPO).ok).toBe(true);
     expect(mayWrite("allocation", ["decision"], REPO)).toMatchObject({ ok: false, refused: ["decision"] });
     expect(mayWrite("verification", ["applicant.lastName"], REPO).ok).toBe(false);
     // The rules and the amount use no model at all.
     expect(maySend("rules", ["case"], REPO)).toMatchObject({ ok: false, reason: expect.stringMatching(/use a language model/) });
     expect(maySend("verification", ["applicant.lastName", "reading.value"], REPO).ok).toBe(true);
     expect(maySend("verification", ["parents"], REPO)).toMatchObject({ ok: false, refused: ["parents"] });
-    expect(mayWrite("intake", ["reading"], { types: [], relations: [] })).toMatchObject({ ok: false, reason: expect.stringMatching(/no contract/) });
+    expect(mayWrite("reader", ["reading"], { types: [], relations: [] })).toMatchObject({ ok: false, reason: expect.stringMatching(/no contract/) });
   });
 
   it("names what changed in a case in the ontology's words", () => {
@@ -89,7 +94,7 @@ describe("what a model is told", () => {
   it("only the entities and fields it is sent, in the ontology's words, with the agent's role", () => {
     const x = ontologyExtract("supervisor", ["case.reference", "case.stay", "case.proposal", "rule", "result", "applicant.firstName", "applicant.lastName"], REPO);
     expect(x).toMatch(/supervisor agent/);
-    expect(x).toMatch(/A person takes over when: Any point/);
+    expect(x).toMatch(/A person takes over when: Before every decision/);
     expect(x).toMatch(/Case \(Antrag\): One request being handled/);
     expect(x).toMatch(/\(here: BAföG abroad\)/);
     expect(x).toMatch(/- reference \[text\]: For example BAF-2026-00042/);

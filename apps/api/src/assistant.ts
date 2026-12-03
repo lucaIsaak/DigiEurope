@@ -1,4 +1,6 @@
 import { KB_FALLBACK, KNOWLEDGE, answerFromKnowledge, type Bilingual, type Lang } from "@digieurope/shared";
+import { maySend, ontologyExtract } from "./agentContract.js";
+import { chatText, llmAvailable, parseJsonObject } from "./llm.js";
 
 export interface AssistantAnswer {
   answer: string;
@@ -13,37 +15,27 @@ export function retrieve(question: string, lang: Lang): AssistantAnswer {
   return { answer: hit.answer[lang], sources: [hit.source], mode: "retrieval", matched: true };
 }
 
-export const liveAvailable = () => Boolean(process.env.ANTHROPIC_API_KEY);
+/** The student assistant's contract (Agent › Contracts, `student_assistant`): it may send the model knowledge entries, nothing else. */
+const SENDS = ["knowledge"];
+export const liveAvailable = () => llmAvailable() && maySend("student_assistant", SENDS).ok;
 
 /**
  * Optional live answer. The model may only use the curated entries below and must name the entry ids it used;
  * sources are taken from those entries, never from the model's own text. Any failure falls back to retrieval.
  */
 export async function askLive(question: string, lang: Lang, fetchImpl: typeof fetch = fetch): Promise<AssistantAnswer> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return retrieve(question, lang);
+  if (!liveAvailable()) return retrieve(question, lang);
   const context = KNOWLEDGE.map((e) => `[${e.id}] ${e.question.en}: ${e.answer.en}`).join("\n");
   const system =
+    `${ontologyExtract("student_assistant", SENDS)}\n\nYOUR TASK:\n` +
     "You answer general questions about Germany's Auslands-BAföG using ONLY the numbered facts provided. " +
     "Never state or imply a decision about the user's own case; amounts are estimates. If the facts do not answer the question, say so. " +
     `Reply with JSON only: {"answer": string in ${lang === "de" ? "German" : "English"}, "entryIds": string[] of the fact ids you used}.\n\nFACTS:\n${context}`;
-  try {
-    const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5", max_tokens: 500, system, messages: [{ role: "user", content: question.slice(0, 500) }] }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) throw new Error(`status ${res.status}`);
-    const body = (await res.json()) as { content?: { type: string; text?: string }[] };
-    const text = body.content?.find((c) => c.type === "text")?.text ?? "";
-    const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { answer?: string; entryIds?: string[] };
-    const entries = KNOWLEDGE.filter((e) => parsed.entryIds?.includes(e.id));
-    if (!parsed.answer || entries.length === 0) return retrieve(question, lang);
-    return { answer: parsed.answer, sources: entries.map((e) => e.source), mode: "live", matched: true };
-  } catch {
-    return retrieve(question, lang);
-  }
+  const r = await chatText({ system, messages: [{ role: "user", content: question.slice(0, 500) }], maxTokens: 500, json: true, timeoutMs: 8000 }, fetchImpl);
+  const parsed = "text" in r ? (parseJsonObject(r.text) as { answer?: string; entryIds?: string[] } | null) : null;
+  const entries = KNOWLEDGE.filter((e) => parsed?.entryIds?.includes(e.id));
+  if (!parsed?.answer || entries.length === 0) return retrieve(question, lang);
+  return { answer: parsed.answer, sources: entries.map((e) => e.source), mode: "live", matched: true };
 }
 
 export type { Bilingual };

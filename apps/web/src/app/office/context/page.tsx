@@ -2,11 +2,12 @@
 
 import { Background, BackgroundVariant, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { AlertOctagon, ArrowLeft, ArrowRight, BadgeCheck, Building2, Cable, CheckCircle2, ChevronRight, Compass, Database, FilePlus2, FileText, FolderTree, Footprints, Landmark, Mail, RefreshCw, Scale, Share2, ShieldCheck, TableProperties, TextCursorInput, UserRound, Users, Workflow, Zap, type LucideIcon } from "lucide-react";
+import { AlertOctagon, ArrowLeft, ArrowRight, BadgeCheck, BookOpen, Bot, Building2, Cable, CheckCircle2, ChevronRight, Compass, Database, FilePlus2, FileText, FolderTree, Footprints, Landmark, Mail, PencilRuler, RefreshCw, Scale, Share2, ShieldCheck, Sparkles, TableProperties, TextCursorInput, UserRound, Users, Workflow, Zap, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/ui";
 import { ContextSchemaView } from "@/components/ContextSchema";
+import { OntologyEditor } from "@/components/OntologyEditor";
 import { refreshTodo } from "@/components/TodoBar";
 import { api, type ContextEdge, type ContextFinding, type ContextNode, type ContextNodeType, type ContextState, type Severity } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -16,17 +17,18 @@ import { useStaff } from "@/lib/staff";
 const ICON: Record<ContextNodeType, LucideIcon> = {
   office: Building2, person: UserRound, process: Workflow, rule: ShieldCheck, template: FileText, proposal: FilePlus2, message: Mail, connector: Cable,
   catalog: FolderTree, peer: Landmark, reference: Compass, step: Footprints, action: Zap, field: TextCursorInput, data: Database, role: BadgeCheck, team: Users, source: Scale,
+  agent: Bot, knowledge: BookOpen,
 };
 /** Order around the ring, starting at the top. */
-const RING: ContextNodeType[] = ["person", "rule", "template", "proposal", "message", "connector", "catalog", "reference", "peer"];
+const RING: ContextNodeType[] = ["person", "agent", "rule", "template", "proposal", "message", "connector", "catalog", "reference", "peer"];
 /** Finer entities: drawn next to what they belong to, when that is in focus or the layer is switched on. */
-const DETAIL: ContextNodeType[] = ["step", "action", "data", "field", "source", "role", "team"];
+const DETAIL: ContextNodeType[] = ["step", "action", "data", "field", "source", "role", "team", "knowledge"];
 /** Where a detail node sits: next to the first neighbour of this type. */
 const PARENT: Partial<Record<ContextNodeType, ContextNodeType[]>> = {
-  step: ["process"], action: ["connector"], field: ["template", "rule", "process"], source: ["rule"], role: ["person"], team: ["step"], data: ["action"],
+  step: ["process"], action: ["connector"], field: ["template", "rule", "process"], source: ["rule"], role: ["person"], team: ["step"], data: ["action"], knowledge: ["agent"],
 };
 /** Edges about people are many (one person approved every rule); they show only when one end is in focus. */
-const QUIET = new Set<ContextEdge["kind"]>(["wrote", "approved", "owns", "administers", "proposed", "has_role"]);
+const QUIET = new Set<ContextEdge["kind"]>(["wrote", "approved", "owns", "administers", "proposed", "has_role", "assists_with", "extracts_from", "applies", "confirmed_by"]);
 
 /** Office in the middle, processes around it, what they use (and the people) on an outer ring by type, finer entities next to their parent. */
 function layout(nodes: ContextNode[], edges: ContextEdge[]): Map<string, { x: number; y: number }> {
@@ -91,9 +93,11 @@ type NodeData = { node: ContextNode; label: string; sub: string; dim: boolean; f
 
 const CtxNode = memo(function CtxNode({ data }: NodeProps<Node<NodeData>>) {
   const { node, label, dim, focus, draft } = data;
-  const Icon = ICON[node.type];
+  // An assistant looks different from an autonomous agent: it only proposes, when a person asks.
+  const assistant = node.type === "agent" && node.sub?.en === "Assistant";
+  const Icon = assistant ? Sparkles : ICON[node.type];
   return (
-    <div className={`ctx-node t-${node.type}${dim ? " dim" : ""}${focus ? " focus" : ""}${draft ? " draft" : ""}`} title={data.sub ? `${label} · ${data.sub}` : label}>
+    <div className={`ctx-node t-${node.type}${assistant ? " assistant" : ""}${dim ? " dim" : ""}${focus ? " focus" : ""}${draft ? " draft" : ""}`} title={data.sub ? `${label} · ${data.sub}` : label}>
       <Handle type="target" position={Position.Top} className="ctx-handle" />
       <span className="ctx-tile">
         <Icon size={node.type === "office" ? 24 : 18} strokeWidth={2} />
@@ -218,7 +222,7 @@ export default function ContextPage() {
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [mine, setMine] = useState(false);
   const [hidden, setHidden] = useState<Set<ContextNodeType>>(() => new Set(DETAIL));
-  const [view, setView] = useState<"graph" | "schema">("graph");
+  const [view, setView] = useState<"graph" | "schema" | "ontology">("graph");
 
   const load = useCallback(() => api.context().then(setState).catch(() => undefined), []);
   useEffect(() => {
@@ -287,6 +291,7 @@ export default function ContextPage() {
           <div className="seg" role="group" aria-label={t("ctx.title")}>
             <button type="button" aria-pressed={view === "graph"} onClick={() => setView("graph")}><Share2 size={14} />{t("ctx.view.graph")}</button>
             <button type="button" aria-pressed={view === "schema"} onClick={() => setView("schema")}><TableProperties size={14} />{t("ctx.view.schema")}</button>
+            <button type="button" aria-pressed={view === "ontology"} onClick={() => setView("ontology")}><PencilRuler size={14} />{t("ctx.view.ontology")}</button>
           </div>
           <span className="ctx-live"><span className="ctx-dot" aria-hidden />{t("ctx.alwaysOn")} · {t("ctx.every", { n: Math.round(state.schedule.intervalMs / 60000) })}</span>
           <span className="muted small">
@@ -299,6 +304,7 @@ export default function ContextPage() {
         </div>
       </header>
 
+      {view === "ontology" ? <OntologyEditor isAdmin={staff.isAdmin} onChanged={() => void load()} /> : (
       <div className={`ctx-body${view === "schema" ? " full" : ""}`}>
         <section className="ctx-canvas" aria-label={t("ctx.title")}>
           {view === "graph" && <button type="button" className={`ctx-alert${urgent.length ? "" : " ok"}`} onClick={() => { setSelected(null); setPinned(null); setMine(!staff.isAdmin); }}>
@@ -383,6 +389,7 @@ export default function ContextPage() {
           )}
         </aside>}
       </div>
+      )}
     </div>
   );
 }
@@ -434,17 +441,24 @@ function NodeDetail({ node, state, onBack, onSelect }: { node: ContextNode; stat
     groups.set(key, [...(groups.get(key) ?? []), { other, draft: e.draftOnly }]);
   }
   const findings = state.findings.filter((f) => f.subjects.includes(node.id));
+  const assistant = node.type === "agent" && node.sub?.en === "Assistant";
+  const typeDesc = state.schema.types.find((x) => x.type === node.type)?.description?.replace(/\*\*/g, "");
   return (
     <div className="ctx-detail">
       <button type="button" className="ctx-back small" onClick={onBack}><ArrowLeft size={14} />{t("ctx.back")}</button>
       <div className="ctx-detail-head">
-        <span className={`ctx-tile big t-${node.type}`}><Icon size={20} /></span>
+        <span className={`ctx-tile big t-${node.type}`}>{assistant ? <Sparkles size={20} /> : <Icon size={20} />}</span>
         <div>
           <h2>{bi(node.label)}</h2>
           <p className="muted small">{t(`ctx.type.${node.type}` as MessageKey)}{node.sub ? ` · ${bi(node.sub)}` : ""}{node.state ? ` · ${node.state}` : ""}</p>
         </div>
       </div>
-      {state.schema.types.find((x) => x.type === node.type)?.description && <p className="small ctx-typedesc">{state.schema.types.find((x) => x.type === node.type)!.description}</p>}
+      {node.type === "agent" ? (
+        // The two kinds in one sentence each, instead of the long description of the Agent element.
+        <p className="small ctx-typedesc">{t(assistant ? "ont.kind.assistant.hint" : "ont.kind.autonomous.hint")}</p>
+      ) : (
+        typeDesc && <p className="small ctx-typedesc">{typeDesc}</p>
+      )}
       {findings.length === 0 ? <p className="muted small">{t("ctx.noFindingsNode")}</p> : (
         <ul className="ctx-findings">{findings.map((f) => <FindingCard key={f.id} f={f} onShow={() => onSelect(f.subjects[0]!)} />)}</ul>
       )}

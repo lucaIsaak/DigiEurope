@@ -97,6 +97,26 @@ describe("agents", () => {
     expect(t.store.get(id2)!.agent?.escalation?.llm).toBe(false);
   });
 
+  it("the process is the plan: each step is done by its agent, the supervisor prepares the decision, the scheduler adds nothing", async () => {
+    const s = setup();
+    const p = getPerson("lea", NOW);
+    const id = (await s.app.inject({ method: "POST", url: "/applications", payload: { student: p.student, stay: p.stay, language: "en" } })).json().id as string;
+    for (const d of sampleDocuments(p, [], "en")) {
+      await s.app.inject({ method: "POST", url: `/applications/${id}/documents`, payload: { filename: d.filename, mimeType: "application/pdf", dataBase64: d.content.toString("base64") } });
+    }
+    await s.app.inject({ method: "POST", url: `/applications/${id}/submit` });
+    const a = s.store.get(id)!;
+    // Steps of the process, carried out by the agents named in it; then the preparation for the person.
+    expect(a.agent!.runs.map((r) => (r.nodeId ? `${r.agent}@${r.nodeId}` : r.agent))).toEqual(["reader@read", "rules@inputs", "rules@rules", "verification", "allocation", "supervisor"]);
+    expect(a.flow?.waiting).toBe("human");
+    expect(a.agent!.stage).toBe("ready_for_approval");
+    // The scheduler finds nothing to do: no second reading, no second check, no second mail.
+    const tick = (await s.call({ method: "POST", url: "/admin/agents/run" })).json();
+    expect(tick).toMatchObject({ processed: 0, unchanged: 1 });
+    expect(s.store.get(id)!.agent!.runs).toHaveLength(6);
+    expect(s.store.get(id)!.outbox ?? []).toEqual([]);
+  });
+
   it("is idempotent across ticks and skips overlapping ones", async () => {
     const s = setup();
     await submitted(s, "lea", []);

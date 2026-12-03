@@ -337,6 +337,44 @@ export const TOKEN_RE = /\{([A-Za-z0-9_-]+)(?:\.([a-z_]+))?(?::([a-z]+))?\}/g;
 export const tokensIn = (text: string): { raw: string; step?: string; name: string; format?: string }[] =>
   [...text.matchAll(TOKEN_RE)].map((m) => (m[2] ? { raw: m[0], step: m[1]!, name: m[2], ...(m[3] ? { format: m[3] } : {}) } : { raw: m[0], name: m[1], ...(m[3] ? { format: m[3] } : {}) }));
 
+/**
+ * Who carries out a step. The process is the plan: it alone decides what happens next. Each step is done by one of
+ * - an agent, within its contract in docs/ontology/ (reading, checking, writing to the applicant),
+ * - a person (deciding, checking unclear fields, writing a question themselves),
+ * - a connected system, or
+ * - the process itself (start, branch, wait, assign, end).
+ * Before a person decides, the supervisor agent prepares the case: names compared, amount proposed, briefing.
+ */
+export type Performer =
+  | { kind: "agent"; agent: "reader" | "rules" | "correspondence" | "supervisor" }
+  | { kind: "person" }
+  | { kind: "system" }
+  | { kind: "process" };
+
+export function performerOf(node: Pick<FlowNode, "kind" | "config">): Performer {
+  switch (node.kind) {
+    case "read_documents":
+      return { kind: "agent", agent: "reader" };
+    case "check_inputs":
+    case "run_rules":
+      return { kind: "agent", agent: "rules" };
+    case "ai_draft_mail":
+    case "send_notification":
+      return { kind: "agent", agent: "correspondence" };
+    case "request_documents":
+      // A question the caseworker writes is the caseworker's; the process only sends it.
+      return String(node.config?.sending ?? "auto") === "caseworker" ? { kind: "person" } : { kind: "agent", agent: "correspondence" };
+    case "human_task":
+    case "review_fields":
+      return { kind: "person" };
+    case "connector":
+    case "http_request":
+      return { kind: "system" };
+    default:
+      return { kind: "process" };
+  }
+}
+
 export const NODE_CATALOG: Record<NodeKind, NodeSpec> = {
   trigger: {
     kind: "trigger", category: "start",

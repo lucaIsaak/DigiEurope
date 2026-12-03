@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import type { OntologyProposal } from "./ontologyEdit.js";
 import { join } from "node:path";
 import {
   BUILTIN_TEMPLATES,
@@ -192,6 +193,8 @@ interface Data {
   connections?: Record<string, Connection>;
   /** The demo clock runs ahead of the real one by this much, so timers can be shown without waiting. */
   clockOffsetMs?: number;
+  /** Changes to the ontology asked for in the editor: the conversation, and what was decided. */
+  ontologyProposals?: OntologyProposal[];
 }
 
 const fresh = (): Data => ({
@@ -340,6 +343,15 @@ export class Store {
   templates = (): DocumentTemplate[] => this.data.templates;
   addTemplate(t: DocumentTemplate) {
     this.data.templates.push(t);
+    this.save();
+  }
+  ontologyProposals = (): OntologyProposal[] => this.data.ontologyProposals ?? [];
+  putOntologyProposal(p: OntologyProposal) {
+    const list = [...this.ontologyProposals()];
+    const i = list.findIndex((x) => x.id === p.id);
+    if (i === -1) list.push(p);
+    else list[i] = p;
+    this.data.ontologyProposals = list;
     this.save();
   }
   proposals = (): TemplateProposal[] => this.data.proposals;

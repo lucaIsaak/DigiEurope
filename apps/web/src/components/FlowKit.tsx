@@ -1,12 +1,12 @@
 "use client";
 
-import { CONNECTORS, NODE_CATALOG, outputsOf, type Category, type ConfigValue, type FlowNode, type NodeKind, type NodeSuggestion, type ProcessDef } from "@digieurope/shared";
+import { CONNECTORS, NODE_CATALOG, outputsOf, performerOf, type Category, type ConfigValue, type FlowNode, type NodeKind, type NodeSuggestion, type ProcessDef } from "@digieurope/shared";
 import dagre from "@dagrejs/dagre";
 import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useStore, useUpdateNodeInternals, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo } from "react";
 import { useTheme } from "@/lib/theme";
-import { AlertTriangle, Check, ClipboardCheck, Clock, FilePlus2, Flag, GitBranch, Globe, ListChecks, MessageSquareText, Plug, ScanText, Send, ShieldCheck, Sparkles, UserCheck, Users, Zap, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bot, Check, ClipboardCheck, Clock, FilePlus2, Flag, GitBranch, Globe, ListChecks, MessageSquareText, Plug, ScanText, Send, ShieldCheck, Sparkles, UserCheck, Users, Zap, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/messages";
 
@@ -64,6 +64,16 @@ export function summary(d: StepData, bi: (b: Bi) => string): string {
   }
 }
 
+/** Who carries out the step: an agent (within its contract), a person or a connected system. The process's own steps show nothing. */
+export function Performer({ kind, config }: { kind: NodeKind; config: FlowNode["config"] }) {
+  const { t } = useI18n();
+  const by = performerOf({ kind, config });
+  if (by.kind === "process") return null;
+  const Icon = by.kind === "agent" ? Bot : by.kind === "person" ? UserCheck : Plug;
+  const label = by.kind === "agent" ? t(`builder.by.${by.agent}` as MessageKey) : t(`builder.by.${by.kind}` as MessageKey);
+  return <span className={`nd-by by-${by.kind}`} title={t(`builder.by.${by.kind}.hint` as MessageKey)}><Icon size={11} />{label}</span>;
+}
+
 function StepView({ id, data, selected }: NodeProps<StepNode>) {
   const { bi, t } = useI18n();
   const spec = NODE_CATALOG[data.kind];
@@ -95,8 +105,8 @@ function StepView({ id, data, selected }: NodeProps<StepNode>) {
           <div className="nd-title">{data.name?.trim() || bi(spec.title)}</div>
           <div className="nd-cat">{data.name?.trim() ? bi(spec.title) : t(`builder.cat.${spec.category}` as MessageKey)}</div>
         </span>
-        {spec.ai && <span className="nd-ai"><Sparkles size={11} />{t("builder.ai")}</span>}
       </div>
+      <Performer kind={data.kind} config={data.config} />
       <div className="nd-sum">{summary(data, bi)}</div>
       {data.comment?.trim() && <div className="nd-note" title={data.comment}><MessageSquareText size={11} />{data.comment.trim()}</div>}
       {data.suggestion && <span className="nd-sug" title={t("doc.badge")}><Sparkles size={10} />{t("doc.badgeShort")}</span>}

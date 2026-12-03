@@ -6,13 +6,20 @@ import { useChangedOntology } from "./testOntology.js";
  * may no longer use a language model. The folder is chosen before any module reads it.
  */
 useChangedOntology([
-  { file: "core.md", from: "| `correspondence` | `case.reference`, `case.language`, `applicant.firstName`, `result` | `mail`, `case.status` | no |", to: "| `correspondence` | `case.reference`, `case.language`, `applicant.firstName`, `result` | `case.status` | no |" },
-  { file: "core.md", from: "| `case.agentStage`, `case.status` | yes |", to: "| `case.agentStage`, `case.status` | no |" },
+  { file: "core.md", from: "| `mail`, `case.status`, `case.agentStage` | no |", to: "| `case.status`, `case.agentStage` | no |" },
+  { file: "core.md", from: "| `case.agentStage` | yes | Before every decision", to: "| `case.agentStage` | no | Before every decision" },
+  // Assistants: the reader may not write values read, the process writer may not use a model, the student assistant may read nothing.
+  { file: "core.md", from: "| `document.kind`, `document.readable`, `document.needsReview`, `document.engine`, `reading` | yes | A value is read", to: "| `document.kind`, `document.readable`, `document.needsReview`, `document.engine` | yes | A value is read" },
+  { file: "core.md", from: "| `process`, `step` | yes | Always: it writes a draft", to: "| `process`, `step` | no | Always: it writes a draft" },
+  { file: "core.md", from: "| `student_assistant` | `knowledge` |", to: "| `student_assistant` | — |" },
 ]);
 
 const { buildApp } = await import("./app.js");
 const { getPerson, sampleDocuments } = await import("./samples.js");
 const { Store } = await import("./store.js");
+const { readWithMethod } = await import("./extraction.js");
+const { generateLive } = await import("./generator.js");
+const { askLive, liveAvailable } = await import("./assistant.js");
 
 const NOW = new Date("2026-11-16T10:00:00Z");
 
@@ -36,13 +43,14 @@ async function setup(key: string, defects: Parameters<typeof sampleDocuments>[1]
 }
 
 describe("enforcing the agent contracts", () => {
-  it("a change outside the contract is not kept: no mail, no status change, the case goes to a person, the watcher reports it", async () => {
+  it("a step outside the agent's contract is undone and the process stops there for a person; the watcher reports it", async () => {
     const { store, id, ctx } = await setup("mira", ["parent_unsigned", "host_missing"]);
     const a = store.get(id)!;
     expect(a.outbox ?? []).toEqual([]);
     expect(a.status).toBe("submitted");
-    expect(a.agent?.stage).toBe("needs_employee");
-    expect(a.agent?.escalation?.reasons.join(" ")).toMatch(/correspondence agent's change was not kept: .* write mail/);
+    expect(a.flow).toMatchObject({ failed: true, error: { nodeId: "ask", message: expect.stringMatching(/correspondence agent may not change mail .*A person takes over/) } });
+    // What the agents did before is kept: the reader read, the rules agent checked.
+    expect(a.agent?.runs.map((r) => [r.agent, r.nodeId])).toEqual(expect.arrayContaining([["reader", "read"], ["rules", "inputs"]]));
     expect(store.violations()).toMatchObject([{ kind: "contract", from: "correspondence", to: "mail" }]);
     const f = ctx.findings.find((x: { id: string }) => x.id === "contract-breach:correspondence:mail");
     expect(f.title.en).toBe("Agent “correspondence” stopped: mail is not in its contract");
@@ -60,5 +68,22 @@ describe("enforcing the agent contracts", () => {
     const a = store.get(id)!;
     expect(a.agent?.escalation?.llm).toBe(false);
     expect(a.agent?.runs.some((r) => /No language model used: .*supervisor agent use a language model/.test(r.summary))).toBe(true);
+  });
+
+  it("assistants keep to theirs: no model where the contract says so, and the reason is given", async () => {
+    process.env.OPENROUTER_API_KEY = "test";
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    };
+    const tax = sampleDocuments(getPerson("paul", new Date("2026-11-16T10:00:00Z"))).find((d) => d.kind === "parent_tax")!;
+    const read = await readWithMethod(tax.content, "application/pdf", "ai", 0.8, fetchImpl);
+    expect(read.extraction.note).toMatch(/AI reading not allowed: .*reader agent write reading\./);
+    const gen = await generateLive("Start, then end.", fetchImpl);
+    expect(gen).toMatchObject({ mode: "simulated", fellBack: expect.stringMatching(/process_writer agent use a language model/) });
+    expect(liveAvailable()).toBe(false);
+    expect((await askLive("Are tuition fees covered?", "en", fetchImpl)).mode).toBe("retrieval");
+    expect(calls).toBe(0);
   });
 });

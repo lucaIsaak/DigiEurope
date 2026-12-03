@@ -315,6 +315,91 @@ One thing a connector can do, for example "create payment order". Its data contr
 |---|---|---|---|---|---|
 | `needs` | needs / braucht | Data item | 0..* → 0..* | stated | The data contract of the action |
 
+## Knowledge entry
+- id: `knowledge`
+- group: documents
+- de: Wissenseintrag
+
+A curated fact the student assistant may answer from, with the source it cites. The assistant answers only from these entries and never about the applicant's own case.
+
+**Fields**
+
+| Field | Type | Description |
+|---|---|---|
+| question | de / en | The question it answers |
+| answer | de / en | The answer |
+
+**Relations**
+
+| Relation | Label (en / de) | To | Cardinality | Kind | Description |
+|---|---|---|---|---|---|
+| `cites` | cites / zitiert | Source | 0..* → 1 | stated | Where the answer comes from |
+
+## Ontology change
+- id: `ontology_proposal`
+- group: organisation
+- de: Ontologie-Änderung
+
+A change to the ontology an administrator asked for in the editor: the conversation with the ontology editor, the proposal and the decision. What is accepted is written to the office's own file.
+
+**Fields**
+
+| Field | Type | Description |
+|---|---|---|
+| request | text | What the administrator said is wrong |
+| status | open / accepted / rejected | Where it stands |
+| decidedAt | date | When it was decided |
+
+**Relations**
+
+| Relation | Label (en / de) | To | Cardinality | Kind | Description |
+|---|---|---|---|---|---|
+| `asked_by` | asked by / angefragt von | Person | 0..* → 1 | stated | The administrator who described the problem |
+| `decided_by` | decided by / entschieden von | Person | 0..* → 0..1 | stated | Who accepted or rejected it |
+| `drafted_by` | drafted by / entworfen von | Agent | 0..* → 1 | stated | The ontology editor |
+
+## Agent
+- id: `agent`
+- group: organisation
+- de: Agent
+
+Something that does work for the organisation, with or without a language model. There are two kinds, set in the **Kind** column of the contracts below. An **autonomous** agent acts without being asked and what it does takes effect, within its contract. The case agents work inside the process: the process is the plan and decides what happens next, and each of its steps is done by an agent, a person, a system or the process itself. The reader reads documents, the rules agent checks inputs and rules, the correspondence agent writes to the applicant; before a person decides, the verification agent compares names, an allocation agent (from a pack) proposes an amount and the supervisor sets the stage and writes a briefing. Case agents never approve or reject; in the Case transitions they appear as `agent`. The watcher checks the whole organisation on a schedule. An **assistant** starts when a person asks and only proposes or answers: the process writer, the builder assistant, the step documenter, the student assistant and the ontology editor. When an assistant would change something, the person in **Confirmed by** decides.
+
+**Fields**
+
+| Field | Type | Description |
+|---|---|---|
+| name | text | Which agent |
+| kind | autonomous / assistant | Acts by itself within its contract, or proposes when a person asks |
+
+**Relations**
+
+| Relation | Label (en / de) | To | Cardinality | Kind | Description |
+|---|---|---|---|---|---|
+| `works_in` | works in / arbeitet in | Process | 0..* → 0..* | stated | The case agents carry out the steps of each live process, or prepare its decisions |
+| `assists_with` | helps with / hilft bei | Process | 0..* → 0..* | stated | The assistants of the process designer |
+| `extracts_from` | reads / liest | Template | 0..* → 0..* | stated | The templates whose documents it reads |
+| `applies` | applies / wendet an | Rule | 0..* → 0..* | stated | The live rules it judges cases with |
+| `answers_from` | answers from / antwortet aus | Knowledge entry | 0..* → 0..* | stated | The curated entries it may answer from |
+| `watches` | watches / überwacht | Office | 0..* → 0..1 | stated | The watcher checks the whole organisation |
+| `confirmed_by` | confirmed by / bestätigt durch | Role | 0..* → 0..1 | stated | The role named in **Confirmed by**: a person with it decides on what the assistant proposes |
+
+**Contracts**
+
+| Agent | Reads | Writes | Model | Hands over when | Confirmed by | Kind |
+|---|---|---|---|---|---|---|
+| `verification` | `applicant.firstName`, `applicant.lastName`, `document.filename`, `document.needsReview`, `reading.value` | — | yes | A name on a document may belong to someone else, or a value was read with low confidence | — | autonomous |
+| `rules` | `case`, `applicant`, `document`, `reading`, `rule` | — | no | Never: it only reports how each rule judges the case | — | autonomous |
+| `supervisor` | `case.reference`, `case.status`, `case.proposal`, `rule`, `result`, `applicant.firstName`, `applicant.lastName`, `document.filename`, `reading.value` | `case.agentStage` | yes | Before every decision: it prepares the case, a person decides. Any point the other agents could not clear goes into its briefing | — | autonomous |
+| `correspondence` | `case.reference`, `case.language`, `applicant.firstName`, `result`, `message` | `mail`, `case.status`, `case.agentStage` | no | Never: it writes the process's messages from the approved templates; asking the applicant sets the case to waiting for them | — | autonomous |
+| `reader` | `document`, `template`, `field` | `document.kind`, `document.readable`, `document.needsReview`, `document.engine`, `reading` | yes | A value is read with low confidence, or a document stays unreadable after the model tried: a person checks it | — | autonomous |
+| `process_writer` | `process`, `step`, `rule`, `template`, `message`, `connector`, `team` | `process`, `step` | yes | Always: it writes a draft, never publishes | process designer | assistant |
+| `builder_assistant` | `process`, `step`, `rule`, `template`, `message`, `connector`, `team` | `step` | yes | Always: it shows the change, the designer applies it | process designer | assistant |
+| `step_documenter` | `process`, `step` | `step.name`, `step.purpose` | no | Always: it suggests names and comments | process designer | assistant |
+| `student_assistant` | `knowledge` | — | yes | A question about the applicant's own case, or one the entries do not answer: it points to the office | — | assistant |
+| `ontology_editor` | `ontology_proposal` | `ontology_proposal` | yes | Always: an administrator accepts, rejects or refines | administrator | assistant |
+| `watcher` | `process`, `step`, `rule`, `template`, `message`, `connector`, `case`, `document`, `agent` | `finding` | no | Always: every finding names the person who should act | — | autonomous |
+
 # Cases: what exists at run time
 
 ## Case
@@ -369,7 +454,7 @@ One request being handled (an application, a claim, an order), from the first dr
 | `(new)` | `draft` | applicant | Started on the website |
 | `(new)` | `submitted` | portal | Delivered complete by a portal or another system |
 | `draft` | `submitted` | applicant | The applicant submits |
-| `info_requested` | `submitted` | applicant, agent | The applicant sent what was missing, or the agents found the case complete again |
+| `info_requested` | `submitted` | applicant | The applicant sent what was missing |
 | `submitted` | `in_review` | caseworker | A caseworker opens the case |
 | `submitted` | `info_requested` | caseworker, agent, process | Something is missing |
 | `in_review` | `info_requested` | caseworker, agent, process | Something is missing |
@@ -507,29 +592,6 @@ A message sent about a case, by a process step or by the correspondence agent.
 | `sent_by` | sent by / gesendet von | Step | 0..* → 0..1 | stated | The process step that sent it |
 | `sent_by` | sent by / gesendet von | Agent | 0..* → 0..1 | stated | The agent that sent it |
 
-## Agent
-- id: `agent`
-- group: cases
-- de: Agent
-
-One of the always-on agents: intake, verification, rules, supervisor, correspondence, and those a pack adds (allocation in BAföG abroad). They prepare cases; they never approve or reject. In the Case transitions they appear as `agent`.
-
-**Fields**
-
-| Field | Type | Description |
-|---|---|---|
-| name | text | Which agent |
-
-**Contracts**
-
-| Agent | Reads | Writes | Model | Hands over when |
-|---|---|---|---|---|
-| `intake` | `document`, `reading`, `template`, `field` | `document.kind`, `document.readable`, `document.needsReview`, `document.engine`, `reading` | yes | A document stays unreadable after the model tried |
-| `verification` | `applicant.firstName`, `applicant.lastName`, `document.filename`, `document.needsReview`, `reading.value` | — | yes | A name on a document may belong to someone else, or a value was read with low confidence |
-| `rules` | `case`, `applicant`, `document`, `reading`, `rule` | — | no | Never: it only reports how each rule judges the case |
-| `supervisor` | `case.reference`, `case.status`, `case.proposal`, `rule`, `result`, `applicant.firstName`, `applicant.lastName`, `document.filename`, `reading.value` | `case.agentStage`, `case.status` | yes | Any point the other agents could not clear, or a status change the Case transitions do not give to `agent` |
-| `correspondence` | `case.reference`, `case.language`, `applicant.firstName`, `result` | `mail`, `case.status` | no | Never: it asks the applicant once for exactly what is missing |
-
 ## Agent run
 - id: `agent_run`
 - group: cases
@@ -550,3 +612,26 @@ One thing an agent did with a case, with whether a language model was involved.
 | Relation | Label (en / de) | To | Cardinality | Kind | Description |
 |---|---|---|---|---|---|
 | `run_by` | run by / ausgeführt von | Agent | 0..* → 1 | stated | The agent |
+
+## Finding
+- id: `finding`
+- group: cases
+- de: Befund
+
+Something the watcher found: a problem, a warning or a hint about the setup or the data, for a named person. It stays open until the cause is gone.
+
+**Fields**
+
+| Field | Type | Description |
+|---|---|---|
+| kind | text | What it is about: schema, lifecycle, contract, process, rule, template, connector, … |
+| severity | problem / warning / info | How urgent |
+| title | de / en | What is wrong |
+| firstSeen | date | When it was first found |
+
+**Relations**
+
+| Relation | Label (en / de) | To | Cardinality | Kind | Description |
+|---|---|---|---|---|---|
+| `raised_by` | raised by / gemeldet von | Agent | 0..* → 1 | stated | The watcher |
+| `owned_by` | for / für | Person | 0..* → 0..1 | stated | Who should act on it |

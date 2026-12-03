@@ -151,7 +151,8 @@ export interface Todo {
 export type ContextNodeType =
   | "office" | "person" | "process" | "rule" | "template" | "proposal" | "message" | "connector"
   | "catalog" | "peer" | "reference"
-  | "step" | "action" | "field" | "data" | "role" | "team" | "source";
+  | "step" | "action" | "field" | "data" | "role" | "team" | "source"
+  | "agent" | "knowledge";
 export type Severity = "problem" | "warning" | "info";
 
 export interface ContextNode {
@@ -170,7 +171,8 @@ export interface ContextEdge {
   kind:
     | "runs" | "heads" | "reports_to" | "oversees" | "owns" | "wrote" | "approved" | "uses_rule" | "requires" | "sends" | "calls" | "proposed" | "administers"
     | "has_step" | "next" | "invokes" | "offers" | "needs" | "provides" | "has_field" | "reads" | "asks" | "routes_to"
-    | "has_role" | "deputizes_for" | "based_on" | "implements" | "part_of" | "defines" | "maintains";
+    | "has_role" | "deputizes_for" | "based_on" | "implements" | "part_of" | "defines" | "maintains"
+    | "cites" | "works_in" | "assists_with" | "extracts_from" | "applies" | "answers_from" | "watches" | "confirmed_by";
   draftOnly?: boolean;
   derived?: boolean;
 }
@@ -210,6 +212,58 @@ export interface ContextSchema {
   types: { type: string; label: Bilingual; group: "organisation" | "process" | "rules" | "documents" | "systems" | "federal" | "cases"; description: string; attributes: { name: string; type: string; description: string }[]; count: number }[];
   relations: { kind: string; label: Bilingual; from: string; to: string; fromCard: SchemaCard; toCard: SchemaCard; description: string; shortcut?: boolean; derived?: boolean; count: number }[];
   source: { file: string; loadedAt: string | null; error: string[] | null };
+}
+
+/** One change of the ontology, as the editor proposes it (apps/api/src/ontologyEdit.ts). */
+export type OntologyChange = { op: string } & Record<string, unknown>;
+export interface OntologyPreview {
+  changes: Bilingual[];
+  requests: { change: OntologyChange; layer: string; reason: Bilingual; text: Bilingual }[];
+  problems: string[];
+  impact: Bilingual[];
+  file: string;
+}
+export interface OntologyTurn {
+  at: string;
+  role: "admin" | "ai";
+  by: string;
+  text: string;
+  changes?: OntologyChange[];
+  preview?: OntologyPreview;
+}
+export interface OntologyProposal {
+  id: string;
+  entity: string | null;
+  status: "open" | "accepted" | "rejected";
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  turns: OntologyTurn[];
+  decidedBy?: string;
+  decidedAt?: string;
+  applied?: { changes: OntologyChange[]; requests: { change: OntologyChange; layer: string; reason: Bilingual }[]; file: string };
+}
+export interface OntologyEntity {
+  type: string;
+  label: Bilingual;
+  group: ContextSchema["types"][number]["group"];
+  description: string;
+  layer?: string;
+  attributes: { name: string; type: string; description: string; layer?: string }[];
+  states?: { id: string; label: Bilingual; description: string }[];
+  transitions?: { from: string | null; to: string; by: string[]; description: string }[];
+  count: number;
+}
+export interface OntologyView {
+  types: OntologyEntity[];
+  relations: { kind: string; label: Bilingual; from: string; to: string; fromCard: SchemaCard; toCard: SchemaCard; description: string; shortcut?: boolean; derived?: boolean; layer?: string }[];
+  contracts: { agent: string; reads: string[]; writes: string[]; model: boolean; handsOver: string; confirmedBy: string; kind: "autonomous" | "assistant" | ""; layers: string[] }[];
+  packs: { name: string; title: string }[];
+  files: string[];
+  officeFile: string;
+  error: string[] | null;
+  llm: boolean;
+  proposals: OntologyProposal[];
 }
 
 export interface ContextState {
@@ -430,6 +484,11 @@ export const api = {
   todo: () => call<Todo>("/office/todo"),
   context: () => call<ContextState>("/office/context"),
   runContext: () => call<ContextState>("/office/context/run", { method: "POST", json: {} }),
+  ontology: () => call<OntologyView>("/office/ontology"),
+  proposeOntology: (entity: string | null, message: string) => call<OntologyProposal>("/office/ontology/proposals", { method: "POST", json: { entity, message } }),
+  refineOntology: (id: string, message: string) => call<OntologyProposal>(`/office/ontology/proposals/${id}/refine`, { method: "POST", json: { message } }),
+  acceptOntology: (id: string) => call<OntologyProposal>(`/office/ontology/proposals/${id}/accept`, { method: "POST", json: {} }),
+  rejectOntology: (id: string) => call<OntologyProposal>(`/office/ontology/proposals/${id}/reject`, { method: "POST", json: {} }),
   testTemplate: async (id: string, file: File) => call<{ kind: string; extraction: Extraction; matches: boolean; expected: string[] }>(`/office/templates/${id}/test`, { method: "POST", json: await filePayload(file) }),
   confirmTemplate: (id: string) => call<{ ok: true }>(`/office/templates/${id}/confirm`, { method: "POST" }),
   config: () => call<OfficeConfigResponse>("/office/config"),

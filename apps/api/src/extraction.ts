@@ -1,5 +1,7 @@
 import type { DocumentKind, Extraction, ExtractionMethod } from "@digieurope/shared";
 import { DOC_SPECS, extractDocument, type DocSpec } from "./documents.js";
+import { maySend, mayWrite, ontologyExtract } from "./agentContract.js";
+import { chatJson, documentPart, llmAvailable } from "./llm.js";
 import type { OfficeConfig } from "./store.js";
 
 export const DEFAULT_MIN_CONFIDENCE = 0.8;
@@ -12,7 +14,7 @@ export interface MethodInfo {
   status: "connected" | "simulated" | "placeholder";
 }
 
-export const aiAvailable = () => Boolean(process.env.ANTHROPIC_API_KEY);
+export const aiAvailable = () => llmAvailable();
 
 export function methodsInfo(): MethodInfo[] {
   return [
@@ -86,33 +88,23 @@ export function parseReading(parsed: unknown, engine: string, specs: DocSpec[] =
   return { kind: spec.kind, extraction: { readable, fields, signatures, confidence, pages, engine } };
 }
 
+/** What the reader sends to the model and writes back, in the ontology's words (its contract: Agent › Contracts, `reader`). */
+const READER_SENDS = ["document", "template", "field"];
+const READER_WRITES = ["document.kind", "document.readable", "document.needsReview", "document.engine", "reading"];
+
+/** Why the AI reader may not run, according to its contract; null when it may. */
+export function readerRefused(): string | null {
+  const send = maySend("reader", READER_SENDS);
+  if (!send.ok) return send.reason!;
+  const write = mayWrite("reader", READER_WRITES);
+  return write.ok ? null : write.reason!;
+}
+
 /** Reads a file with the AI reader: the model gets the document and the field list, and must return JSON. Never guesses. */
 export async function aiExtract(content: Buffer, mimeType: string, fetchImpl: typeof fetch = fetch, specs: DocSpec[] = DOC_SPECS): Promise<Read | null> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return null;
-  const block =
-    mimeType === "application/pdf"
-      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: content.toString("base64") } }
-      : { type: "image", source: { type: "base64", media_type: mimeType, data: content.toString("base64") } };
-  try {
-    const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.ANTHROPIC_EXTRACT_MODEL ?? "claude-sonnet-5-5",
-        max_tokens: 1500,
-        system: readingPrompt(specs),
-        messages: [{ role: "user", content: [block, { type: "text", text: "Extract the fields as JSON." }] }],
-      }),
-      signal: AbortSignal.timeout(40_000),
-    });
-    if (!res.ok) throw new Error(`status ${res.status}`);
-    const body = (await res.json()) as { content?: { type: string; text?: string }[] };
-    const text = body.content?.find((c) => c.type === "text")?.text ?? "";
-    return parseReading(JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)), "ai", specs);
-  } catch {
-    return null;
-  }
+  if (!llmAvailable() || readerRefused()) return null;
+  const answer = await chatJson(`${ontologyExtract("reader", READER_SENDS)}\n\nYOUR TASK:\n${readingPrompt(specs)}`, [documentPart(content, mimeType), { type: "text", text: "Extract the fields as JSON." }], fetchImpl, 1500, "strong");
+  return answer ? parseReading(answer, "ai", specs) : null;
 }
 
 /** Applies one method to a file. Methods that cannot run fall back to the built-in reader and say so in `note`. */
@@ -129,7 +121,8 @@ export async function readWithMethod(
   if (method === "ai") {
     const live = await aiExtract(content, mimeType, fetchImpl, specs);
     if (live) return { kind: live.kind, extraction: flagReview(live.extraction, minConfidence) };
-    const note = aiAvailable() ? "AI reading failed; built-in reader used." : "No AI key set; simulated with the built-in reader.";
+    const refused = readerRefused();
+    const note = refused ? `AI reading not allowed: ${refused} Built-in reader used.` : aiAvailable() ? "AI reading failed; built-in reader used." : "No AI key set; simulated with the built-in reader.";
     return { kind: base.kind, extraction: flagReview({ ...base.extraction, engine: aiAvailable() ? "builtin" : "ai-simulated", note }, minConfidence) };
   }
   return { kind: base.kind, extraction: flagReview({ ...base.extraction, engine: "builtin", note: `${method} is a placeholder: not connected, built-in reader used.` }, minConfidence) };

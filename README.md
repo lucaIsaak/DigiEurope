@@ -23,7 +23,7 @@ npm run typecheck
 npm run build
 ```
 
-Optional live AI for the question assistant: copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY`. Without it everything works offline.
+Optional live AI for every agent and assistant: copy `.env.example` to `.env` and set one key, `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`. Without it everything works offline.
 
 ## What is in it
 
@@ -82,7 +82,7 @@ Hidden demo helpers: press © in the footer five times (or Shift+Alt+R) to reset
 
 ## What is simulated
 
-- **Document reading**: the built-in reader parses only the prototype's own sample PDFs, and other files are reported as unreadable. "AI document reading" calls a real model when `ANTHROPIC_API_KEY` is set and is simulated with the built-in reader otherwise. OCR with rules and the external service are placeholders that fall back to the built-in reader and say so.
+- **Document reading**: the built-in reader parses only the prototype's own sample PDFs, and other files are reported as unreadable. "AI document reading" calls a real model when an AI key is set and is simulated with the built-in reader otherwise. OCR with rules and the external service are placeholders that fall back to the built-in reader and say so.
 - **Official portal**: a button creates a delivery.
 - **E-mail to parents**: the link is shown on screen.
 - **Live AI**: optional and off unless a key is set.
