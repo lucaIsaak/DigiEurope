@@ -145,13 +145,14 @@ export const EDGES: { a: number; b: number; label?: Bi; back?: boolean }[] = [
 // ---------------------------------------------------------------------------------------------
 // Steps. The presenter steps through them; each one plays its beat and then holds.
 
-export const S = { TITLE: 0, PAPER: 1, PAPER_SUM: 2, BUILD1: 3, BUILD2: 4, RUN1: 5, RUN2: 6, FINAL: 7 } as const;
+export const S = { TITLE: 0, PAPER: 1, PAPER_SUM: 2, BUILD: 3, RUN1: 4, RUN2: 5, FINAL: 6 } as const;
 
-export const BUILD_SLOT = 2.3;
-export const BUILD_OFFSET = 0.5;
-export const BUILD: Record<number, number[]> = { [S.BUILD1]: [0, 1, 2, 3], [S.BUILD2]: [4, 5, 6, 7, 8] };
+export const BUILD_SLOT = 0.1; // seconds between two blocks
+export const BUILD_OFFSET = 0.15;
+export const BUILD_SPEED = 2.4; // each block's own landing animation runs this much faster than its base timing
+export const BUILD: Record<number, number[]> = { [S.BUILD]: [0, 1, 2, 3, 4, 5, 6, 7, 8] };
 
-export interface StepDef { dur: number; kicker: Bi; title: Bi; caption: Bi }
+export interface StepDef { dur: number; kicker: Bi; title: Bi; caption: Bi; /** go on to the next step by itself when played forward */ auto?: boolean }
 
 export const STEPS: StepDef[] = [
   {
@@ -173,16 +174,12 @@ export const STEPS: StepDef[] = [
     caption: { de: "11 Übergaben, 3 Postwege, rund 3½ Stunden echte Arbeit. Der Rest ist Warten.", en: "11 hand-overs, 3 trips by post, about 3½ hours of real work. The rest is waiting." },
   },
   {
-    dur: BUILD_OFFSET + 4 * BUILD_SLOT + 0.8,
+    // all blocks fly in one after another within about a second, then the run starts on its own
+    dur: BUILD_OFFSET + 8 * BUILD_SLOT + 2.0 / BUILD_SPEED,
+    auto: true,
     kicker: { de: "Akt 2 · Der Prozess", en: "Act 2 · The process" },
     title: { de: "Bausteine zusammensetzen", en: "Snapping the blocks together" },
     caption: { de: "Jeder Baustein bringt mit, was er braucht: einen Agenten, die Unterlagen, die er liest, und die Regeln, die gelten.", en: "Each block brings what it needs: an agent, the documents it reads and the rules that apply." },
-  },
-  {
-    dur: BUILD_OFFSET + 5 * BUILD_SLOT + 0.8,
-    kicker: { de: "Akt 2 · Der Prozess", en: "Act 2 · The process" },
-    title: { de: "Entscheiden bleibt beim Menschen", en: "People still decide" },
-    caption: { de: "Regeln laufen als feste Prüfungen. Agenten bereiten vor, die Sachbearbeitung entscheidet, die Leitung zeichnet.", en: "Rules run as fixed checks. Agents prepare, the caseworker decides, the head of office signs." },
   },
   {
     dur: 14.5,

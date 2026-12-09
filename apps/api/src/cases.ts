@@ -8,6 +8,7 @@ import {
   type AuditRecord,
   BUILTIN_TEMPLATES,
   DEFAULT_CATEGORY,
+  INTAKE_CATEGORY,
   type DocumentTemplate,
   type ExtractionMethod,
   type Application,
@@ -154,11 +155,24 @@ export function newApplication(
   return store.put(app);
 }
 
+/**
+ * The rules to show the applicant. While "Receive application" is waiting for something it asked for, its rules count too,
+ * so the applicant sees what is open and cannot simply submit the same thing again.
+ */
+function viewRuleIds(store: Store, app: Application): string[] | null | undefined {
+  const intake = store.process(INTAKE_CATEGORY)?.live;
+  if (!intake || app.status !== "info_requested" || app.runs?.at(-1)?.status !== "info_requested") return undefined;
+  const live = store.process(DEFAULT_CATEGORY)?.live;
+  const base = live ? processRuleIds(live) : null;
+  const extra = processRuleIds(intake);
+  return base === null || extra === null ? null : [...new Set([...base, ...extra])];
+}
+
 export function view(store: Store, app: Application, webUrl: string, now: Date = new Date()): CaseView {
   const token = store.parentTokenFor(app.id);
   return {
     ...app,
-    report: checksFor(store, app, now),
+    report: checksFor(store, app, now, viewRuleIds(store, app)),
     templateNames: Object.fromEntries(store.templates().map((t) => [t.id, t.name])),
     estimate: estimate(app, now),
     parentLink: token ? `${webUrl}/parent/${token}` : undefined,

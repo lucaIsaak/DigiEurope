@@ -228,6 +228,13 @@ export class Store {
       saved.staff = saved.staff.map((m) => ({ ...m, title: OLD_TITLES[m.title] ?? m.title }));
       const staff = [...saved.staff.map((m) => (m.isCaseworker === undefined ? { ...m, isCaseworker: DEFAULT_STAFF.find((d) => d.id === m.id)?.isCaseworker } : m)), ...DEFAULT_STAFF.filter((d) => !saved.staff.some((m) => m.id === d.id))];
       const rules = saved.rules ?? initialRules(saved.ruleStates);
+      // Rules added to the code since this store was saved, and the parents' rules that now skip applicants claiming independence.
+      const shipped = initialRules();
+      for (const id of Object.keys(shipped)) if (!rules[id]) rules[id] = shipped[id]!;
+      for (const id of ["R-PARENT-FORM", "R-PARENT-TAX"]) {
+        const live = rules[id]?.live;
+        if (live && !live.rule.when && live.rule.version === 1) live.rule = shipped[id]!.live!.rule;
+      }
       this.data = { ...fresh(), ...saved, staff, processes, rules, config: { ...defaultConfig(), ...saved.config } };
       this.data.messages = { ...initialMessages(), ...(saved.messages ?? {}) };
       this.data.connections = { ...initialConnections(), ...(saved.connections ?? {}) };
@@ -384,6 +391,15 @@ export class Store {
     this.data.documents.push({ ...meta, applicationId });
     if (this.dir) writeFileSync(join(this.dir, "uploads", meta.id), content);
     else this.files.set(meta.id, content);
+    this.save();
+  }
+
+  /** Removes a case and its files. Used by the live demo to start again from the same application. */
+  removeApplication(id: string) {
+    for (const d of this.data.documents.filter((x) => x.applicationId === id)) this.files.delete(d.id);
+    this.data.documents = this.data.documents.filter((d) => d.applicationId !== id);
+    this.data.applications = this.data.applications.filter((a) => a.id !== id);
+    for (const [t, appId] of Object.entries(this.data.parentTokens)) if (appId === id) delete this.data.parentTokens[t];
     this.save();
   }
 

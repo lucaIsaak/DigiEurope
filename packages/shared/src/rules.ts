@@ -6,6 +6,7 @@ const SRC = {
   par13: { label: "§ 13 BAföG", url: `${G}/baf_g/__13.html` },
   par15: { label: "§ 15 BAföG", url: `${G}/baf_g/__15.html` },
   par25: { label: "§ 25 BAföG", url: `${G}/baf_g/__25.html` },
+  par11: { label: "§ 11 Abs. 3 BAföG", url: `${G}/baf_g/__11.html` },
   az: { label: "BAföG-AuslandszuschlagsV", url: `${G}/baf_gzuschlagsv/BJNR009350986.html` },
   hh: {
     label: "Checklist Auslandsantrag (Studierendenwerk Hamburg)",
@@ -246,6 +247,8 @@ export const RULES: Rule[] = [
       en: "Formblatt 3 (parents' income) must be present and signed by the parent.",
     },
     source: SRC.hd,
+    // Not needed when the applicant claims funding independent of the parents; R-PARENT-INDEP checks that claim.
+    when: { not: { eq: [{ ref: "info.parent_independent" }, "yes"] } },
     pass: { all: [{ truthy: { ref: "docs.parent_form.present" } }, { truthy: { ref: "docs.parent_form.sig.parent" } }] },
     severity: "blocker",
     documentKind: "parent_form",
@@ -273,6 +276,7 @@ export const RULES: Rule[] = [
       en: "Proof of the parents' income (for example an income tax notice) must be present.",
     },
     source: SRC.par25,
+    when: { not: { eq: [{ ref: "info.parent_independent" }, "yes"] } },
     pass: { truthy: { ref: "docs.parent_tax.present" } },
     severity: "blocker",
     documentKind: "parent_tax",
@@ -310,6 +314,31 @@ export const RULES: Rule[] = [
     tests: [
       { name: "year 2025 for a 2027 start", facts: {}, expectPass: true },
       { name: "year 2023 is outdated", facts: { docs: { parent_tax: { fields: { tax_year: "2023" } } } }, expectPass: false },
+    ],
+  },
+  {
+    id: "R-PARENT-INDEP",
+    version: 1,
+    scope: "federal",
+    title: { de: "Elternunabhängig: 5 Jahre Erwerbstätigkeit", en: "Independent of parents: 5 years of work" },
+    plain: {
+      de: "Elternunabhängige Förderung gibt es nur, wenn die Person nach ihrem 18. Geburtstag mindestens 5 Jahre erwerbstätig war. Die Arbeitgeberbescheinigung muss das belegen.",
+      en: "Funding independent of the parents is only possible after at least 5 years of work after the 18th birthday. The employer's certificate must show this.",
+    },
+    source: SRC.par11,
+    // Once the parents' income proof is there, the claim no longer matters: their income is counted anyway.
+    when: { all: [{ eq: [{ ref: "info.parent_independent" }, "yes"] }, { truthy: { ref: "docs.employment_cert.present" } }, { not: { truthy: { ref: "docs.parent_tax.present" } } }] },
+    pass: { gte: [{ ref: "work.months" }, 60] },
+    severity: "blocker",
+    documentKind: "parent_tax",
+    fix: {
+      de: "Sie beantragen BAföG unabhängig vom Einkommen Ihrer Eltern. Das geht nur, wenn Sie nach Ihrem 18. Geburtstag mindestens 5 Jahre gearbeitet haben (§ 11 Abs. 3 BAföG). Sie geben {info.years_worked} Jahre an, Ihre Arbeitgeberbescheinigung zeigt aber {work.text_de} ({work.from_de} bis {work.to_de}). Darum zählt das Einkommen Ihrer Eltern. Bitte laden Sie jetzt hoch: Formblatt 3 Ihrer Eltern und ihren Einkommensteuerbescheid für {incomeYearRequired}.",
+      en: "You are applying for BAföG independent of your parents' income. That is only possible after at least 5 years of work after your 18th birthday (§ 11 para. 3 BAföG). You state {info.years_worked} years, but your employer's certificate shows {work.text_en} ({work.from_de} to {work.to_de}). So your parents' income counts. Please upload now: your parents' Formblatt 3 and their income tax notice for {incomeYearRequired}.",
+    },
+    tests: [
+      { name: "not claimed", facts: {}, expectPass: true },
+      { name: "5 years of work", facts: { info: { parent_independent: "yes" }, docs: { parent_tax: { present: false } } }, expectPass: true },
+      { name: "3 years and 4 months", facts: { info: { parent_independent: "yes" }, docs: { parent_tax: { present: false } }, work: { months: 40 } }, expectPass: false },
     ],
   },
   {

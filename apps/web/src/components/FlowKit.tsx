@@ -10,7 +10,7 @@ import { AlertTriangle, Bot, Check, ClipboardCheck, Clock, FilePlus2, Flag, GitB
 import { useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/messages";
 
-export type StepData = { kind: NodeKind; name?: string; purpose?: string; comment?: string; suggestion?: NodeSuggestion; config: Record<string, ConfigValue>; state?: "visited" | "issue" | "only"; issue?: string };
+export type StepData = { kind: NodeKind; name?: string; purpose?: string; comment?: string; suggestion?: NodeSuggestion; config: Record<string, ConfigValue>; state?: "visited" | "issue" | "only" | "active" | "dim"; issue?: string; /** During a replay: the step's short result. */ chip?: { text: string; tone: "ok" | "warn" | "info" } };
 export type StepNode = Node<StepData, "step">;
 
 export const ICONS: Record<NodeKind, LucideIcon> = {
@@ -111,6 +111,7 @@ function StepView({ id, data, selected }: NodeProps<StepNode>) {
       {data.comment?.trim() && <div className="nd-note" title={data.comment}><MessageSquareText size={11} />{data.comment.trim()}</div>}
       {data.suggestion && <span className="nd-sug" title={t("doc.badge")}><Sparkles size={10} />{t("doc.badgeShort")}</span>}
       {data.state === "visited" && <span className="nd-flag ok"><Check size={13} strokeWidth={3} /></span>}
+      {data.chip && <span className={`nd-chip ${data.chip.tone}`} title={data.chip.text}>{data.chip.text}</span>}
       {data.state === "issue" && <span className="nd-flag bad"><AlertTriangle size={12} /></span>}
       {data.state === "only" && <span className="nd-flag diff"><GitBranch size={12} /></span>}
       {spec.outputs.length > 0 && !multi && <Handle type="source" position={Position.Bottom} id={spec.outputs[0]!.id} />}

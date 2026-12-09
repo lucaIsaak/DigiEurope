@@ -1,7 +1,8 @@
 "use client";
 
-import { NODE_CATALOG, type CaseStatus, type CaseView, type NodeKind } from "@digieurope/shared";
-import { ArrowRight, Check, Search, Send } from "lucide-react";
+import { NODE_CATALOG, RULES, type CaseStatus, type CaseView, type NodeKind } from "@digieurope/shared";
+import { ArrowRight, Check, Search, Send, Zap } from "lucide-react";
+import { chipFor } from "@/components/RunReplay";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +17,7 @@ const TAB_OF: Record<string, Tab> = { submitted: "needs", in_review: "needs", in
 const DAY = 86_400_000;
 
 export default function Inbox() {
-  const { t, tk, bi, eur, date, country } = useI18n();
+  const { t, tk, bi, eur, date, dateTime, country } = useI18n();
   const router = useRouter();
   const [rows, setRows] = useState<CaseSummary[] | null>(null);
   const [ins, setIns] = useState<Insights | null>(null);
@@ -140,6 +141,7 @@ export default function Inbox() {
   const tabs: [Tab, MessageKey][] = [["needs", "wl.tab.needs"], ["waiting", "wl.tab.waiting"], ["decided", "wl.tab.decided"], ["all", "wl.tab.all"]];
   const p = preview;
   const blockers = p?.report.findings.filter((f) => f.severity === "blocker") ?? [];
+  const lastRun = p?.runs?.at(-1) ?? null;
 
   const overdue = rows.filter((r) => ageClass(r) === "over").length;
   const initials = (r: CaseSummary) => {
@@ -210,6 +212,7 @@ export default function Inbox() {
                     <strong>{r.name.split(", ").reverse().join(" ")}{r.id === fresh && <em className="q-new">{t("wl.new")}</em>}</strong>
                     <small className="num">{r.reference} · {r.source === "portal" ? t("wl.portal") : t("wl.direct")}{r.assignedTo ? ` · ${r.assignedTo.name}` : ""}</small>
                     {r.failed && <span className="q-chip-stopped" title={r.problem ?? ""}>{t("wl.chip.stopped")}</span>}
+                    {r.autoChecked && <span className="q-chip-auto" title={t("wl.auto.chipHint")}><Zap size={11} />{t("wl.auto.chip")}</span>}
                   </span>
                 </span>
                 <span className="two"><strong>{country(r.country)}</strong><small>{tk(`stay.${r.stayType}`)}</small></span>
@@ -260,6 +263,29 @@ export default function Inbox() {
                 <dt>{t("wl.estimate")}</dt>
                 <dd className="num"><strong>{eur(p.estimate.monthly)}</strong> {t("common.perMonth")}<small>{t("case.estimate.need")} {eur(p.estimate.need)} · {t("case.estimate.parents")} {eur(p.estimate.parentContribution)}</small></dd>
               </dl>
+
+              {lastRun && (
+                <section className="q-sec q-auto">
+                  <h3><Zap size={13} /> {t("wl.auto.title")}</h3>
+                  <ol className="q-stages" aria-label={t("wl.auto.progress")}>
+                    <li className="done"><span className="q-stage-dot"><Check size={12} strokeWidth={3} /></span><span><strong>{lastRun.name}</strong><small>{t("wl.auto.doneAt", { time: dateTime(lastRun.finishedAt) })}</small></span></li>
+                    <li className={p.status === "info_requested" ? "now" : "done"}><span className="q-stage-dot">{p.status === "info_requested" ? null : <Check size={12} strokeWidth={3} />}</span><span><strong>{t("wl.auto.applicant")}</strong><small>{p.status === "info_requested" ? t("wl.auto.applicantNow") : t("wl.auto.applicantDone")}</small></span></li>
+                    <li className={p.status === "info_requested" ? "" : p.status === "approved" || p.status === "rejected" ? "done" : "now"}><span className="q-stage-dot" /><span><strong>{t("wl.auto.caseworker", { name: p.assignedTo?.name ?? "–" })}</strong><small>{t("wl.auto.caseworkerSub")}</small></span></li>
+                  </ol>
+                  <ul className="q-auto-steps">
+                    {lastRun.log.filter((l) => l.kind !== "trigger" && l.kind !== "end").map((l, i) => {
+                      const chip = chipFor(l, t, (id) => bi(RULES.find((r) => r.id === id)?.title ?? { de: id, en: id }));
+                      return (
+                        <li key={i} className={chip.tone}>
+                          <span>{bi(NODE_CATALOG[l.kind as NodeKind]?.title ?? { de: l.kind, en: l.kind })}</span>
+                          <em>{chip.text}</em>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <Link className="small" href={`/office/builder?category=bafoeg.intake&replay=1`}>{t("wl.auto.replay")} →</Link>
+                </section>
+              )}
 
               <section className="q-sec">
                 <h3>{t("wl.findings")} <span className="n">{blockers.length}</span></h3>

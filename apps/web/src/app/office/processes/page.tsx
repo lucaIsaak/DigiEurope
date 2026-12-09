@@ -1,6 +1,6 @@
 "use client";
 
-import { catalogVariant, catalogVariants, DEFAULT_CATEGORY, type GeneratedProcess } from "@digieurope/shared";
+import { catalogVariant, catalogVariants, DEFAULT_CATEGORY, RUNNING_CATEGORIES, type GeneratedProcess } from "@digieurope/shared";
 import { AlertTriangle, CheckCircle2, Copy, Download, FolderTree, LayoutGrid, List, MessageSquareText, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -197,7 +197,7 @@ export default function ProcessesPage() {
                 <span className="small muted">{x.path}</span>
                 <div className="row" style={{ gap: "0.35rem" }}>{status(r)}</div>
                 {meta(r)}
-                <span className="small muted">{r.catalogId === DEFAULT_CATEGORY ? t("pl.running") : t("pl.notRunning")}</span>
+                <span className="small muted">{RUNNING_CATEGORIES.includes(r.catalogId) ? t("pl.running") : t("pl.notRunning")}</span>
               </div>
             );
           })}

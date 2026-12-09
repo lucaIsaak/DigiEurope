@@ -19,6 +19,7 @@ export const PROCESS_CATALOG: CatalogNode[] = [
         id: "bafoeg",
         title: { de: "BAföG", en: "BAföG" },
         children: [
+          { id: "bafoeg.intake", title: { de: "BAföG: Antrag empfangen", en: "BAföG: receive application" } },
           { id: "bafoeg.abroad", title: { de: "Auslands-BAföG: Antrag", en: "BAföG abroad: application" } },
           { id: "bafoeg.domestic", title: { de: "Inlands-BAföG: Antrag", en: "BAföG domestic: application" } },
           { id: "bafoeg.followup", title: { de: "BAföG: Folgeantrag", en: "BAföG: follow-up application" } },
@@ -52,3 +53,7 @@ export function catalogVariants(nodes: CatalogNode[] = PROCESS_CATALOG, trail: B
 export const isCatalogVariant = (id: string) => catalogVariants().some((v) => v.id === id);
 export const catalogVariant = (id: string) => catalogVariants().find((v) => v.id === id);
 export const DEFAULT_CATEGORY = "bafoeg.abroad";
+/** The process that runs first when an application is submitted online ("Receive application"). */
+export const INTAKE_CATEGORY = "bafoeg.intake";
+/** The processes the office actually runs on cases; the others are being designed. */
+export const RUNNING_CATEGORIES = [INTAKE_CATEGORY, DEFAULT_CATEGORY];

@@ -46,6 +46,11 @@ import {
   type StaffMember,
   type StayInfo,
   type StudentInfo,
+  type ProcessRun,
+  type RunLogEntry,
+  type Mail,
+  INTAKE_CATEGORY,
+  intakeProcess,
   validateProcess,
 } from "@digieurope/shared";
 import { resumeRun, resumeTimer, retryRun, startRun, timerDue, type EngineCtx, type HttpRequest, type HttpResponse } from "./engine.js";
@@ -166,9 +171,25 @@ export function buildApp(opts: AppOptions) {
     ...(from === store ? { prepare: (a: Application) => prepareForDecision({ store, now, fetchImpl: opts.agentFetch }, a) } : {}),
   });
   const liveDef = () => store.process(DEFAULT_CATEGORY)?.live ?? null;
+  /**
+   * Runs the processes the office has live on a case. "Receive application" goes first for the sources its trigger accepts;
+   * its run is kept on the case for replay. If it asked the applicant for something, the case waits; otherwise the standard process takes over.
+   */
   const runLive = async (a: Application) => {
+    const intake = store.process(INTAKE_CATEGORY)?.live;
+    const src = String(intake?.nodes.find((n) => n.kind === "trigger")?.config.source ?? "any");
+    if (intake && (src === "any" || src === a.source)) {
+      const started = now().toISOString();
+      const r = await startRun(intake, { ...a, flow: undefined }, engineCtx());
+      const run: ProcessRun = {
+        id: randomUUID(), catalogId: INTAKE_CATEGORY, processId: intake.id, version: intake.version, name: intake.name,
+        startedAt: r.flow?.startedAt ?? started, finishedAt: now().toISOString(), log: r.flow?.log ?? [], status: r.status, ...(r.flow?.failed ? { failed: true } : {}),
+      };
+      a = { ...r, flow: a.flow, runs: [...(a.runs ?? []), run].slice(-20) };
+      if (r.flow?.failed || r.status !== "submitted") return store.put(a);
+    }
     const def = liveDef();
-    return def ? store.put(await startRun(def, a, engineCtx())) : a;
+    return def ? store.put(await startRun(def, a, engineCtx())) : store.put(a);
   };
 
   function readFile(body: { filename?: string; mimeType?: string; dataBase64?: string } | undefined) {
@@ -312,6 +333,7 @@ export function buildApp(opts: AppOptions) {
       failed: Boolean(a.flow?.failed), problem: a.flow?.error?.message ?? null,
       source: a.source, submittedAt: a.submittedAt ?? null, updatedAt: a.updatedAt, blockers: r.blockers, warnings: r.warnings, estimateMonthly: estimate(a, now()).monthly,
       assignedTo: a.assignedTo ? { id: a.assignedTo.id, name: a.assignedTo.name } : null, team: a.assignedTeam ?? null, waitingAt: liveDef()?.nodes.find((n) => n.id === a.flow?.waiting)?.kind ?? null,
+      autoChecked: a.runs?.length ? { at: a.runs.at(-1)!.finishedAt, status: a.runs.at(-1)!.status } : null,
     };
   };
 
@@ -770,6 +792,8 @@ export function buildApp(opts: AppOptions) {
     const set = SAMPLE_SETS.find((s) => s.id === setId);
     if (!set) return null;
     const person = getPerson(set.person, now());
+    // The live demo's follow-up upload is the parents' documents.
+    if (set.id === "tim") return { set, docs: sampleDocuments(person, set.defects, lang), fixes: sampleDocuments(person, [], lang).filter((d) => PARENT_KINDS.includes(d.kind as DocumentKind)) };
     return { set, docs: sampleDocuments(person, set.defects, lang), fixes: Object.values(fixDocuments(person, lang)) };
   };
 
@@ -969,10 +993,10 @@ export function buildApp(opts: AppOptions) {
   /** Every process belongs to one entry of the central process catalogue. */
   const FIELD_TYPES: FieldType[] = ["text", "number", "date", "yesno"];
   const cleanCondition = (w: unknown): InputCondition | undefined => {
-    const c = w as { kind?: string; value?: string; key?: string; equals?: string } | undefined;
+    const c = w as { kind?: string; value?: string; key?: string; equals?: string; not?: boolean } | undefined;
     if (c?.kind === "stay_type" && (c.value === "study" || c.value === "internship")) return { kind: "stay_type", value: c.value };
     if (c?.kind === "tuition") return { kind: "tuition" };
-    if (c?.kind === "info" && c.key && typeof c.equals === "string") return { kind: "info", key: String(c.key).slice(0, 60), equals: c.equals.slice(0, 60) };
+    if (c?.kind === "info" && c.key && typeof c.equals === "string") return { kind: "info", key: String(c.key).slice(0, 60), equals: c.equals.slice(0, 60), ...(c.not === true ? { not: true } : {}) };
     return undefined;
   };
   const cleanInputs = (xs: unknown): ProcessInput[] =>
@@ -1350,6 +1374,45 @@ export function buildApp(opts: AppOptions) {
   });
 
   // ---- Demo reset (not linked from the UI) ----------------------------------
+  // ---- Live demo: one prepared online application -------------------------------------------
+  /**
+   * Prepares Tim Hoffmann's application, filled in and with every document attached, ready to submit.
+   * Earlier copies are removed, so the demo always starts from the same point.
+   */
+  app.post<{ Body: { lang?: string } }>("/demo/live-case", async (req, reply) => {
+    const lang = req.body?.lang === "en" ? "en" : "de";
+    // The demo's "Receive application" process is created here the first time, as if the office had just built it.
+    if (!store.process(INTAKE_CATEGORY)) store.setProcess(INTAKE_CATEGORY, { live: { ...intakeProcess(), updatedAt: now().toISOString() }, history: [] });
+    const person = getPerson("tim", now());
+    for (const old of store.list().filter((x) => x.student.email === person.student.email)) store.removeApplication(old.id);
+    let a = newApplication(store, { student: person.student, stay: person.stay, language: lang, source: "web" }, now());
+    for (const d of sampleDocuments(person, ["parents_later"], lang)) {
+      const read = await readFor(store, d.content, "application/pdf");
+      a = addDocument(store, a, { filename: d.filename, mimeType: "application/pdf", content: d.content }, "student", now(), read);
+    }
+    a = store.put({ ...a, info: { parent_independent: "yes", years_worked: "5" }, updatedAt: now().toISOString() });
+    return reply.code(201).send(v(a));
+  });
+
+  /** Recent finished or running runs of a process, newest first, with each step in order: for the replay in the builder. */
+  app.get<{ Querystring: { category?: string } }>("/office/processes/runs", async (req) => {
+    const category = req.query.category ?? DEFAULT_CATEGORY;
+    const out: { id: string; caseId: string; reference: string; name: string; startedAt: string; status: string; version: number; failed: boolean; log: RunLogEntry[]; mails: Mail[] }[] = [];
+    for (const a of store.list()) {
+      const name = `${a.student.firstName} ${a.student.lastName}`;
+      const mailsFrom = (from: string, to?: string) => (a.outbox ?? []).filter((m) => m.at >= from && (!to || m.at <= to));
+      if (category === DEFAULT_CATEGORY && a.flow) {
+        // Only the latest run of the standard process: the log restarts after "— new run —".
+        const cut = a.flow.log.map((l) => l.note).lastIndexOf("— new run —");
+        const log = a.flow.log.slice(cut + 1);
+        if (!log.length) continue;
+        out.push({ id: `${a.id}:flow`, caseId: a.id, reference: a.reference, name, startedAt: log[0]!.at, status: a.status, version: a.flow.version, failed: Boolean(a.flow.failed), log, mails: mailsFrom(log[0]!.at) });
+      }
+      for (const r of a.runs ?? []) if (r.catalogId === category) out.push({ id: r.id, caseId: a.id, reference: a.reference, name, startedAt: r.startedAt, status: r.status, version: r.version, failed: Boolean(r.failed), log: r.log, mails: mailsFrom(r.startedAt, r.finishedAt) });
+    }
+    return out.sort((x, y) => y.startedAt.localeCompare(x.startedAt)).slice(0, 12);
+  });
+
   app.post("/admin/reset", async () => {
     store.clear();
     seedDemoData(store, now());

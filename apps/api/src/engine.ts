@@ -96,7 +96,7 @@ const textOf = (node: FlowNode, key: string, app: Application): string => {
   return app.language === "en" && typeof en === "string" && en.trim() !== "" ? en : String(node.config[key] ?? "");
 };
 
-const basics = (app: Application) => ({ name: `${app.student.firstName} ${app.student.lastName}`, reference: app.reference, amount: app.decision ? `${app.decision.monthlyAmount} €` : `${estimate(app).monthly} €` });
+const basics = (app: Application) => ({ name: `${app.student.firstName} ${app.student.lastName}`, first_name: app.student.firstName, reference: app.reference, amount: app.decision ? `${app.decision.monthlyAmount} €` : `${estimate(app).monthly} €` });
 
 /** Where the random values of one text come from: kept per case under the text's place, or new on every run. */
 interface RandomBox {

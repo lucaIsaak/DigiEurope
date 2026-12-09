@@ -13,7 +13,9 @@ export type Defect =
   | "insurance_missing"
   | "enroll_missing"
   | "no_abroad_cover"
-  | "unclear_income";
+  | "unclear_income"
+  /** The parents' documents are not uploaded (the applicant claims funding independent of the parents). */
+  | "parents_later";
 
 export interface SamplePerson {
   key: string;
@@ -24,9 +26,21 @@ export interface SamplePerson {
   hostInstitution?: string;
   insurer: string;
   waiverResult?: string;
+  /** Work before studying, shown by an employer's certificate. */
+  employment?: { employer: string; position: string; from: string; to: string };
 }
 
 const BASE_PEOPLE: Record<string, SamplePerson> = {
+  // The live demo: claims funding independent of the parents, but worked 3 years and 4 months, not the 5 years that needs.
+  tim: {
+    key: "tim",
+    student: { firstName: "Tim", lastName: "Hoffmann", birthDate: "1997-04-10", email: "tim.hoffmann@example.org", university: "University of Musterstadt", course: "Mechanical Engineering (B.Eng.)" },
+    stay: { type: "study", country: "SE", city: "Stockholm", institution: "Baltic Institute of Technology", startDate: "2027-08-01", endDate: "2028-01-15", tuitionFees: 0 },
+    parents: { name: "Sabine Hoffmann", married: true, siblings: 1, sumOfIncome: 61000, incomeTax: 8200 },
+    hostInstitution: "Baltic Institute of Technology",
+    insurer: "Musterkasse Gesundheit",
+    employment: { employer: "Nordwerk Maschinenbau GmbH", position: "Industriemechaniker", from: "2022-08-01", to: "2025-11-30" },
+  },
   mira: {
     key: "mira",
     student: { firstName: "Mira", lastName: "Sommer", birthDate: "2003-05-17", email: "mira.sommer@example.org", university: "University of Musterstadt", course: "Political Science (B.A.)" },
@@ -81,7 +95,7 @@ function statedAssets(p: { student: { firstName: string; lastName: string; birth
 export function getPerson(key: string, now: Date = new Date()): SamplePerson {
   const base = BASE_PEOPLE[key]!;
   if (key === "noah") return base;
-  const offsets: Record<string, [number, number]> = { mira: [140, 28], jonas: [170, 17], lea: [155, 21], paul: [165, 17] };
+  const offsets: Record<string, [number, number]> = { mira: [140, 28], jonas: [170, 17], lea: [155, 21], paul: [165, 17], tim: [150, 22] };
   const [days, weeks] = offsets[key]!;
   const later = new Date(now.getTime() + days * 86_400_000);
   const start = isoDate(new Date(Date.UTC(later.getUTCFullYear(), later.getUTCMonth() + 1, 1)));
@@ -108,6 +122,7 @@ const ENGLISH_NAMES: Record<string, string> = {
   "Nachweis_Studiengebuehren.pdf": "Tuition_fee_proof.pdf",
   "Formblatt3_Eltern.pdf": "Formblatt3_Parents.pdf",
   "Einkommensteuerbescheid.pdf": "Income_tax_assessment.pdf",
+  "Arbeitgeberbescheinigung.pdf": "Employer_certificate.pdf",
 };
 
 export function sampleDocuments(p: SamplePerson, defects: Defect[] = [], lang: "de" | "en" = "de"): GeneratedDoc[] {
@@ -146,6 +161,12 @@ export function sampleDocuments(p: SamplePerson, defects: Defect[] = [], lang: "
   if (p.stay.tuitionFees > 0) {
     add("tuition_waiver_proof", "Nachweis_Studiengebuehren.pdf", { name, requested: L("Ja", "Yes"), result: p.waiverResult ?? L("abgelehnt", "denied"), fees: p.stay.tuitionFees });
   }
+  if (p.employment) {
+    add("employment_cert", "Arbeitgeberbescheinigung.pdf", {
+      name, employer: p.employment.employer, position: L(p.employment.position, "Industrial mechanic"), employed_from: p.employment.from, employed_to: p.employment.to, signer_name: p.employment.employer,
+    }, { employer: true });
+  }
+  if (d("parents_later")) return out;
   add("parent_form", "Formblatt3_Eltern.pdf", {
     student_name: name, parent_name: p.parents.name, parents_married: p.parents.married ? L("Ja", "Yes") : L("Nein", "No"), siblings_in_education: p.parents.siblings,
   }, { parent: !d("parent_unsigned") });
@@ -190,6 +211,7 @@ export const SAMPLE_SETS = [
   { id: "jonas", person: "jonas", defects: ["contract_unsigned"] as Defect[], title: { de: "Jonas Weber: Praktikum in Lissabon", en: "Jonas Weber: internship in Lisbon" }, note: { de: "Typischer Fehler: Praktikumsvertrag nicht unterschrieben.", en: "Typical mistake: internship contract not signed." } },
   { id: "paul", person: "paul", defects: ["unclear_income"] as Defect[], title: { de: "Paul Neumann: Praktikum in Rotterdam", en: "Paul Neumann: internship in Rotterdam" }, note: { de: "Typischer Fehler: Einkommensbetrag im Steuerbescheid unleserlich (Scan). Das Lesen ist unsicher und geht zur Prüfung durch eine Person.", en: "Typical mistake: the income amount on the tax notice is smudged (scan). Reading is doubtful and goes to a person for review." } },
   { id: "lea", person: "lea", defects: [] as Defect[], title: { de: "Lea Martin: Semester in Madrid", en: "Lea Martin: semester in Madrid" }, note: { de: "Vollständig und korrekt.", en: "Complete and correct." } },
+  { id: "tim", person: "tim", defects: ["parents_later"] as Defect[], title: { de: "Tim Hoffmann: elternunabhängig? (Live-Demo)", en: "Tim Hoffmann: independent of parents? (live demo)" }, note: { de: "Beantragt elternunabhängige Förderung, hat aber 3 Jahre und 4 Monate gearbeitet statt 5 Jahre. Die Nachreichung sind die Unterlagen der Eltern.", en: "Applies for funding independent of the parents, but worked 3 years and 4 months instead of 5. The follow-up upload is the parents' documents." } },
 ];
 
 /** Formblatt 8, only needed when the parents do not pay the maintenance that is counted. */

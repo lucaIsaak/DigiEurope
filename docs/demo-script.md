@@ -1,6 +1,6 @@
 # Demo script (5 minutes)
 
-Everything runs locally with `npm run dev` at http://localhost:3000. Switch the language with the DE/EN toggle top right. Reset between runs: press the © in the footer five times quickly, or Shift+Alt+R.
+Everything runs locally with `npm run dev` at http://localhost:3000. Switch the language with the DE/EN toggle top right. Reset between runs: press the © in the footer five times quickly, or Shift+Alt+R. Start the live demo (Tim Hoffmann, ready to submit): Shift+Alt+T.
 
 Before you start: open http://localhost:3000/samples in a second tab and download the sample documents for **Mira Sommer** (the PDFs marked "for the student" and "for the parents", plus the corrected ones).
 
@@ -45,20 +45,32 @@ Everything is shown as **Herr Obermeier** (administrator). He can work cases, se
 
 Alternative for step 4: if the amount is too unclear to read, use "Request documents" instead. The message is prefilled from the unclear document; the caseworker sends it and the case waits for the student.
 
+## Live demo: submit, the instant answer, the replay, the inbox (about 3 minutes)
+
+A very simple process with simple rule-based decisions. **Tim Hoffmann** applies for BAföG independent of his parents. He states 5 years of work, but his employer's certificate shows 3 years and 4 months (01.08.2022 to 30.11.2025). § 11 Abs. 3 BAföG needs 5 years, so his parents' income counts. The office's new process **Receive application** finds this right after he submits and tells him at once to upload his parents' documents.
+
+Before: sign in to the office as **Herr Obermeier** in a second browser tab. Then press **Shift+Alt+T** on any page (or open http://localhost:3000/demo/live) in the first tab. It prepares Tim's application, filled in with all six documents attached, and opens it ready to submit. Opening the link again starts over from the same point. The first time, it also creates the "Receive application" process. The application is in the interface language at the moment you open the link (DE or EN).
+
+1. **The applicant submits (30 s).** Tim's page says "All there. Ready to submit", with 6/6 documents. Press **Submit application**. A panel ticks off what happens: received, caseworker assigned, all documents there?, each document read and checked, first rules applied. It takes about 5 seconds.
+2. **The instant answer (30 s).** The page now says "One more document, then we continue". It gives the reason in plain words: he claims independence, that needs 5 years of work, his certificate shows 3 years and 4 months. Below that, in bold, what to do: upload his parents' Formblatt 3 and their tax notice for the right year. It also names the caseworker who takes it from there. The same text arrived as an e-mail (right-hand column). Say: weeks earlier than by post, and he knows exactly what to send.
+3. **The process behind it (60 s).** Office tab: Build › Processes › **Receive application** (live, 9 steps): Application submitted online, Assign to a caseworker, All documents uploaded?, Read each document, Check first rules, Tell the applicant what to do. Press **Recent runs**, choose Tim's run and press ▶. The camera follows the case step by step: each step glows and gets its result (→ Herr Kaya, ✓ All there, ✓ 6 read, ✗ Independent of parents: 5 years of work, ✉ Sent). The steps it did not take fade out. At the end it shows the whole path and the exact message Tim received. Say: the message is built from what the steps found, not written by hand.
+4. **The caseworker's dashboard (45 s).** Cases (the Inbox), tab "All": Tim is at the top with **Checked automatically**. The preview shows "First step: done automatically": Receive application ✓, Applicant sends documents (now, and he was told right away), then Review by Herr Kaya. Below that are the results of each step. Say: nobody in the office has touched the case yet, and nothing was lost.
+
+Optional, closing the loop: on http://localhost:3000/samples, the **Tim Hoffmann** set has the parents' two documents under "Corrected documents". Upload both on Tim's page, then press **Submit application** again. Receive application now passes, and the standard process takes the case to the caseworker.
+
 ## Opening animation (about 90 seconds)
 
-Use it before the live demo to set the scene. Open http://localhost:3000/demo and press F for fullscreen (best on a 16:9 or 16:10 screen). It is scripted and needs no API, data or sign-in. Each press of → (or space, or a presenter clicker) first finishes the current step's animation, and the next press moves on. ← goes back, R replays the step, P pauses, L switches DE/EN, 1–8 jump to a step.
+Use it before the live demo to set the scene. Open http://localhost:3000/demo and press F for fullscreen (best on a 16:9 or 16:10 screen). It is scripted and needs no API, data or sign-in. Each press of → (or space, or a presenter clicker) first finishes the current step's animation, and the next press moves on. ← goes back, R replays the step, P pauses, L switches DE/EN, 1–7 jump to a step.
 
 | Step | On screen | What to say |
 |---|---|---|
 | 1 Prologue | Four lanes light up: Applicant, Reception, Back office, Administrator | One application, four places it has to pass. The rooms are a simplification; the software knows roles, not rooms. |
 | 2 Today, on paper | An envelope travels between the lanes, the day counter runs, each hand-over shows how long it took | Post, scanning, the pile, a missing document, a letter back, the parents' papers, sign-off. Every hand-over costs days. |
 | 3 49 days | The whole route stays visible | 11 hand-overs, 3 trips by post, about 3½ hours of real work. The rest is waiting. |
-| 4 Building the process (1) | Blocks drop onto the lanes: intake with portal and scanner, read documents, "Complete?", request what is missing. The panel on the right lists each block's agent, documents and rules | Each block brings what it needs: an agent, the documents it reads, the rules that apply. |
-| 5 Building the process (2) | Run approved rules, prepare the case, caseworker decides, sign-off and payout, send the decision | Rules are fixed checks, not AI. Agents prepare, a person decides, the head of office signs. |
-| 6 The case arrives | Mira's case comes in through the portal, Paul's letter through the scanner. The active block glows and lifts, the reader agent scans each document, the verification agent finds the missing parent signature, a request goes out, the case waits one day and comes back | Paper still works: it is scanned at intake. Missing documents are found in a minute, not after two weeks. |
-| 7 Checking to decision | Rules turn green, the case is prepared, the caseworker approves 352 € a month, the payout goes to the payment system, the decision letter flies to the applicant. The clock stops at 00:11:40 | Same rules, same people deciding. About twelve minutes of work in the office. |
-| 8 Comparison | Before and after: 49 days → 1 day, 11 → 2 hand-overs, about 3½ hours → 12 minutes | Only the waiting in between is gone. Then switch to the live demo. |
+| 4 Building the process | All nine blocks fly onto the lanes one after another within about a second, each with its agent, documents and rule tiles. The animation then goes straight on to step 5 by itself | Each block brings what it needs: an agent, the documents it reads, the rules that apply. (Say it over step 5; the next steps show each block at work.) |
+| 5 The case arrives | Mira's case comes in through the portal, Paul's letter through the scanner. The active block glows and lifts, the reader agent scans each document, the verification agent finds the missing parent signature, a request goes out, the case waits one day and comes back | Paper still works: it is scanned at intake. Missing documents are found in a minute, not after two weeks. |
+| 6 Checking to decision | Rules turn green, the case is prepared, the caseworker approves 352 € a month, the payout goes to the payment system, the decision letter flies to the applicant. The clock stops at 00:11:40 | Same rules, same people deciding. About twelve minutes of work in the office. |
+| 7 Comparison | Before and after: 49 days → 1 day, 11 → 2 hand-overs, about 3½ hours → 12 minutes | Only the waiting in between is gone. Then switch to the live demo. |
 
 All timings in the animation are illustrative, and the comparison card says so. Texts, timings and the choreography are in `apps/web/src/components/demo/script.ts`.
 

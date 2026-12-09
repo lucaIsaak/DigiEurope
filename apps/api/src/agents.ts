@@ -236,7 +236,8 @@ export function createAgentRunner(ctx: AgentRunnerCtx) {
           result.considered += 1;
           try {
             // A case that came in before the process existed (or was imported): the process takes it from the start.
-            if (!a.flow && ctx.startProcess) {
+            // Not one that "Receive application" already handled and is holding for the applicant: that would ask them again.
+            if (!a.flow && !a.runs?.length && ctx.startProcess) {
               const out = await ctx.startProcess(a);
               if (out) {
                 result.processed += 1;

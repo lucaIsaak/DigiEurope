@@ -7,11 +7,11 @@ import { useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/messages";
 
-type CondKey = "always" | "study" | "internship" | "tuition" | `info:${string}`;
+type CondKey = "always" | "study" | "internship" | "tuition" | `info:${string}` | `infonot:${string}`;
 
-const toKey = (w?: InputCondition): CondKey => (!w ? "always" : w.kind === "stay_type" ? w.value : w.kind === "tuition" ? "tuition" : `info:${w.key}`);
+const toKey = (w?: InputCondition): CondKey => (!w ? "always" : w.kind === "stay_type" ? w.value : w.kind === "tuition" ? "tuition" : w.not ? `infonot:${w.key}` : `info:${w.key}`);
 const fromKey = (k: CondKey): InputCondition | undefined =>
-  k === "always" ? undefined : k === "study" || k === "internship" ? { kind: "stay_type", value: k } : k === "tuition" ? { kind: "tuition" } : { kind: "info", key: k.slice(5), equals: "yes" };
+  k === "always" ? undefined : k === "study" || k === "internship" ? { kind: "stay_type", value: k } : k === "tuition" ? { kind: "tuition" } : k.startsWith("infonot:") ? { kind: "info", key: k.slice(8), equals: "yes", not: true } : { kind: "info", key: k.slice(5), equals: "yes" };
 
 /** Edits what the applicant has to provide for a process: forms (templates) and information, each required or optional, with a condition. */
 export function InputsEditor({ inputs, templates, onChange }: { inputs: ProcessInput[]; templates: (DocumentTemplate & { check?: unknown })[]; onChange: (next: ProcessInput[]) => void }) {
@@ -53,6 +53,7 @@ export function InputsEditor({ inputs, templates, onChange }: { inputs: ProcessI
                 <option value="internship">{t("inputs.when.internship")}</option>
                 <option value="tuition">{t("inputs.when.tuition")}</option>
                 {yesNoQuestions.filter((x) => x.id !== i.id).map((x) => <option key={x.id} value={`info:${x.ref}`}>{t("inputs.when.info")}: {x.question ? bi(x.question.label) : x.ref}</option>)}
+                {yesNoQuestions.filter((x) => x.id !== i.id).map((x) => <option key={`not-${x.id}`} value={`infonot:${x.ref}`}>{t("inputs.when.infoNot")}: {x.question ? bi(x.question.label) : x.ref}</option>)}
               </select>
             </div>
           </div>

@@ -98,6 +98,14 @@ const GERMAN_TEMPLATES: DocumentTemplate[] = [
     signatures: [],
   },
   {
+    id: "employment_cert", category: "work", source: "builtin", providedBy: "student",
+    name: b("Arbeitgeberbescheinigung", "Employer's certificate"),
+    title: "Arbeitgeberbescheinigung über die Beschäftigungszeit",
+    purpose: b("Belegt, wie lange die antragstellende Person gearbeitet hat. Nötig für elternunabhängige Förderung (§ 11 Abs. 3 BAföG).", "Shows how long the applicant worked. Needed for funding independent of the parents (§ 11 para. 3 BAföG)."),
+    fields: [f("name", "Beschäftigte Person"), f("employer", "Arbeitgeber"), f("position", "Tätigkeit"), f("employed_from", "Beschäftigt seit", "date"), f("employed_to", "Beschäftigt bis", "date")],
+    signatures: [sig("employer", "Unterschrift und Stempel Arbeitgeber")],
+  },
+  {
     id: "decision_letter", category: "office", source: "builtin", providedBy: "office",
     name: b("Bescheid", "Decision letter"),
     title: "Bescheid über Ausbildungsförderung im Ausland",
@@ -128,6 +136,7 @@ const ENGLISH: Record<string, En> = {
   health_insurance: e("Proof of Health and Care Insurance", { name: "Insured person", insurer: "Insurer", insurance_type: "Type of insurance", covers_abroad: "Cover in destination country" }),
   tuition_waiver_proof: e("Proof of Tuition Fee Waiver or Reduction", { name: "Name of student", requested: "Waiver or reduction requested", result: "Result", fees: "Fees after reduction (EUR)" }),
   parent_form: e("Formblatt 3: Information on the Parents' Income", { student_name: "Name of daughter or son", parent_name: "Name of parent", parents_married: "Parents married", siblings_in_education: "Siblings in eligible education" }, { parent: "Parent's signature" }),
+  employment_cert: e("Employer's Certificate of Employment", { name: "Employee", employer: "Employer", position: "Position", employed_from: "Employed from", employed_to: "Employed until" }, { employer: "Employer's signature and stamp" }),
   parent_tax: e("Income Tax Assessment (Extract)", { parent_name: "Taxpayer", tax_year: "Assessment year", sum_of_income: "Total income (EUR)", income_tax: "Income tax assessed (EUR)" }),
 };
 

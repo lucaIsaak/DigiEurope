@@ -59,7 +59,7 @@ export interface FlowEdge {
 export type InputCondition =
   | { kind: "stay_type"; value: "study" | "internship" }
   | { kind: "tuition" }
-  | { kind: "info"; key: string; equals: string };
+  | { kind: "info"; key: string; equals: string; /** Applies when the answer is NOT this value (also when unanswered). */ not?: boolean };
 
 /** One thing the applicant (or someone for them) has to provide for this process: a form or a piece of information. */
 export interface ProcessInput {
@@ -302,6 +302,7 @@ export const QUESTION_TEXT = {
 
 export const GLOBAL_PLACEHOLDERS: StepOutput[] = [
   o("name", "Name der Studierenden", "Name of the student", "Paul Neumann"),
+  o("first_name", "Vorname der Studierenden", "First name of the student", "Paul"),
   o("reference", "Aktenzeichen", "Case reference", "MS-2026-00044"),
   o("amount", "Betrag pro Monat", "Amount per month", "840 €"),
 ];
@@ -674,6 +675,12 @@ export function validateProcess(def: Pick<ProcessDef, "nodes" | "edges"> & { cat
   return issues;
 }
 
+/** Rules only the "Receive application" process runs. Kept out of the standard process, so they do not block submitting. */
+export const INTAKE_ONLY_RULES = ["R-PARENT-INDEP"];
+
+const INDEPENDENT_YES: InputCondition = { kind: "info", key: "parent_independent", equals: "yes" };
+const INDEPENDENT_NO: InputCondition = { kind: "info", key: "parent_independent", equals: "yes", not: true };
+
 /** The inputs of the standard process: the forms and information the abroad application needs. */
 export function defaultInputs(): ProcessInput[] {
   const doc = (ref: string, when?: InputCondition, required = true): ProcessInput => ({ id: `doc:${ref}`, type: "document", ref, required, ...(when ? { when } : {}) });
@@ -685,9 +692,19 @@ export function defaultInputs(): ProcessInput[] {
     doc("internship_uni_confirmation", { kind: "stay_type", value: "internship" }),
     doc("health_insurance"),
     doc("tuition_waiver_proof", { kind: "tuition" }),
-    doc("parent_form"), doc("parent_tax"),
+    // Parents' documents are not needed when the applicant claims funding independent of the parents; the intake process checks that claim.
+    doc("parent_form", INDEPENDENT_NO), doc("parent_tax", INDEPENDENT_NO),
+    doc("employment_cert", INDEPENDENT_YES),
     doc("fb08", { kind: "info", key: "parents_refuse", equals: "yes" }),
     known("country"), known("startDate"), known("endDate"), known("tuitionFees"),
+    {
+      id: "info:parent_independent", type: "info", ref: "parent_independent", required: false,
+      question: { label: { de: "Beantragen Sie elternunabhängige Förderung?", en: "Are you applying for funding independent of your parents?" }, type: "yesno", help: { de: "Möglich nach mindestens 5 Jahren Erwerbstätigkeit ab 18 (§ 11 Abs. 3 BAföG). Dann zählt das Einkommen Ihrer Eltern nicht.", en: "Possible after at least 5 years of work after age 18 (§ 11 para. 3 BAföG). Your parents' income then does not count." } },
+    },
+    {
+      id: "info:years_worked", type: "info", ref: "years_worked", required: false, when: INDEPENDENT_YES,
+      question: { label: { de: "Wie viele Jahre haben Sie nach Ihrem 18. Geburtstag gearbeitet?", en: "How many years did you work after your 18th birthday?" }, type: "number" },
+    },
     {
       id: "info:parents_refuse", type: "info", ref: "parents_refuse", required: false,
       question: { label: { de: "Zahlen Ihre Eltern den angerechneten Unterhalt nicht?", en: "Are your parents not paying the maintenance that is counted?" }, type: "yesno", help: { de: "Dann können Sie eine Vorausleistung beantragen (Formblatt 8).", en: "Then you can request an advance payment (Formblatt 8)." } },
@@ -821,7 +838,8 @@ export function defaultProcess(now = "2026-09-01T09:00:00.000Z"): ProcessDef {
   const n = (id: string, kind: NodeKind, x: number, y: number, config: Record<string, ConfigValue> = {}): FlowNode => ({ id, kind, name: STANDARD_STEPS[id]?.name, purpose: STANDARD_STEPS[id]?.purpose, position: { x, y }, config: defaultConfig(kind, config) });
   const e = (source: string, sourceHandle: string, target: string): FlowEdge => ({ id: `${source}:${sourceHandle}`, source, sourceHandle, target });
   void nid;
-  const ALL = RULES.map((r) => r.id).join(",");
+  // The parent-independence check belongs to the "Receive application" process, which runs right after submitting.
+  const ALL = RULES.map((r) => r.id).filter((id) => !INTAKE_ONLY_RULES.includes(id)).join(",");
   const nodes: FlowNode[] = [
     n("start", "trigger", 330, 0),
     n("assign", "assign_caseworker", 330, 55),
@@ -858,6 +876,50 @@ export function defaultProcess(now = "2026-09-01T09:00:00.000Z"): ProcessDef {
   return {
     id: "bafoeg-ausland", catalogId: "bafoeg.abroad", name: "Abroad BAföG: standard process", version: 1, updatedAt: now, updatedBy: "Abroad unit (sample)",
     owner: "Frau Lindner", inputs: defaultInputs(), nodes, edges, tests: STANDARD_TESTS.map((t) => ({ ...t, expect: { ...t.expect, visits: [...t.expect.visits] } })),
+  };
+}
+
+/**
+ * "Receive application": the short process that runs the moment an application is submitted online, before the standard process.
+ * It assigns a caseworker, checks that everything is there, reads every document and applies the first rules.
+ * When something does not fit, it tells the applicant right away; otherwise the standard process takes over.
+ */
+export function intakeProcess(now = "2026-12-01T09:00:00.000Z"): ProcessDef {
+  const n = (id: string, kind: NodeKind, x: number, y: number, name: string, purpose: string, config: Record<string, ConfigValue> = {}): FlowNode => ({ id, kind, name, purpose, position: { x, y }, config: defaultConfig(kind, config) });
+  const e = (source: string, sourceHandle: string, target: string): FlowEdge => ({ id: `${source}:${sourceHandle}`, source, sourceHandle, target });
+  const de = (middle: string) => `Hallo {first_name},\n\n${middle}\n\nFreundliche Grüße\nStudierendenwerk Musterstadt`;
+  const en = (middle: string) => `Hi {first_name},\n\n${middle}\n\nKind regards\nStudierendenwerk Musterstadt`;
+  const nodes: FlowNode[] = [
+    n("start", "trigger", 300, 0, "Application submitted online", "Starts the moment an applicant submits online.", { source: "web" }),
+    n("assign", "assign_caseworker", 300, 140, "Assign to a caseworker", "Gives the case to the caseworker responsible for the family name."),
+    n("inputs", "check_inputs", 300, 280, "All documents uploaded?", "Checks that every form and answer the application needs is there."),
+    n("read", "read_documents", 460, 420, "Read each document", "Reads every uploaded document into fields, so the rules can check them.", { scope: "all" }),
+    n("rules", "run_rules", 460, 560, "Check first rules", "Applies the first rules: forms signed, documents readable, and whether funding independent of the parents is possible.", { rules: "R-PARENT-INDEP,R-FORM-SIGNED,R-READABLE", withInputs: "no" }),
+    n("ask-missing", "request_documents", 60, 420, "Ask for what is missing", "Tells the applicant which documents or answers are still missing.", {
+      sending: "auto", use_draft: "no",
+      subject: "Ihr Antrag {reference}: Das fehlt noch", subject_en: "Your application {reference}: what is still missing",
+      fallback: de("vielen Dank für Ihren Antrag {reference}. Damit wir ihn bearbeiten können, fehlt noch Folgendes:\n\n{inputs.missing_inputs}\n\nLaden Sie es einfach in Ihrem Antrag hoch."),
+      fallback_en: en("thank you for your application {reference}. Before we can process it we still need the following:\n\n{inputs.missing_inputs}\n\nSimply upload it in your application."),
+    }),
+    n("ask", "request_documents", 300, 700, "Tell the applicant what to do", "Writes the applicant one clear message from the open items the rules found.", {
+      sending: "auto", use_draft: "no",
+      subject: "Ihr Antrag {reference}: Bitte noch eine Unterlage nachreichen", subject_en: "Your application {reference}: please send one more document",
+      fallback: de("vielen Dank für Ihren Antrag {reference}. Wir haben ihn gleich nach dem Absenden geprüft. Eine Sache passt noch nicht:\n\n{rules.open_items}\n\nSobald das da ist, geht Ihr Antrag direkt an Ihre Sachbearbeitung ({assign.caseworker}). Sonst müssen Sie nichts tun."),
+      fallback_en: en("thank you for your application {reference}. We checked it right after you submitted it. One thing does not fit yet:\n\n{rules.open_items}\n\nAs soon as we have it, your application goes straight to your caseworker ({assign.caseworker}). There is nothing else you need to do."),
+    }),
+    n("end-wait", "end", 180, 840, "End: waiting for the applicant", "The applicant knows what to send; a new upload starts again."),
+    n("end-ok", "end", 620, 700, "End: hand over to the standard process", "Everything fits; the standard process takes the case."),
+  ];
+  const edges: FlowEdge[] = [
+    e("start", "out", "assign"), e("assign", "out", "inputs"),
+    e("inputs", "complete", "read"), e("inputs", "incomplete", "ask-missing"), e("ask-missing", "out", "end-wait"),
+    e("read", "out", "rules"),
+    e("rules", "incomplete", "ask"), e("ask", "out", "end-wait"),
+    e("rules", "complete", "end-ok"),
+  ];
+  return {
+    id: "bafoeg-intake", catalogId: "bafoeg.intake", name: "Receive application", version: 1, updatedAt: now, updatedBy: "Frau Lindner",
+    owner: "Frau Lindner", changeNote: "New: checks every online application the moment it is submitted.", inputs: defaultInputs(), nodes, edges, tests: [],
   };
 }
 
@@ -991,7 +1053,20 @@ export function upgradeReadBranch(def: ProcessDef): ProcessDef {
 }
 
 /** Everything that brings a stored process up to the current shape. */
-export const upgradeProcess = (def: ProcessDef): ProcessDef => upgradeTokens(upgradeSteps(upgradeReadBranch(upgradeOutputs(upgradeEnglish(upgradeAssignment(upgradeQuestionPath(def)))))));
+/** The parent-independence question: the parents' documents are only needed without it, the employer's certificate only with it. */
+export function upgradeIndependence(def: ProcessDef): ProcessDef {
+  if (!def.inputs || def.inputs.some((i) => i.ref === "parent_independent")) return def;
+  if (!def.inputs.some((i) => i.ref === "parent_form")) return def;
+  const fresh = defaultInputs();
+  const pick = (ref: string) => fresh.find((i) => i.ref === ref)!;
+  const inputs = def.inputs.map((i) => (i.type === "document" && (i.ref === "parent_form" || i.ref === "parent_tax") && !i.when ? { ...i, when: INDEPENDENT_NO } : i));
+  const at = inputs.findIndex((i) => i.ref === "parent_tax") + 1 || inputs.length;
+  inputs.splice(at, 0, ...[pick("employment_cert")].filter((x) => !inputs.some((i) => i.ref === x.ref)));
+  return { ...def, inputs: [...inputs, pick("parent_independent"), pick("years_worked")] };
+}
+
+export const upgradeProcess = (def: ProcessDef): ProcessDef => upgradeProcessSteps(upgradeIndependence(def));
+const upgradeProcessSteps = (def: ProcessDef): ProcessDef => upgradeTokens(upgradeSteps(upgradeReadBranch(upgradeOutputs(upgradeEnglish(upgradeAssignment(upgradeQuestionPath(def)))))));
 
 // ---- What changed, and what a process depends on --------------------------------------------
 

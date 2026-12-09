@@ -46,6 +46,7 @@ export function ProcessDemo() {
   const startRef = useRef(0);
   const timeRef = useRef(0);
   const pausedRef = useRef<number | null>(null);
+  const forwardRef = useRef(false); // auto steps only move on when they were reached going forward
   const timerRef = useRef<HTMLDivElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
   const [hud, setHud] = useState<Pick<Hud, "mode" | "focus" | "built" | "waiting">>({ mode: "none", focus: null, built: 0, waiting: false });
@@ -53,8 +54,9 @@ export function ProcessDemo() {
   const langRef = useRef(lang);
   langRef.current = lang;
 
-  const go = useCallback((s: number) => {
+  const go = useCallback((s: number, forward = false) => {
     const n = Math.max(0, Math.min(STEPS.length - 1, s));
+    forwardRef.current = forward;
     stepRef.current = n;
     pausedRef.current = null;
     startRef.current = performance.now();
@@ -66,7 +68,7 @@ export function ProcessDemo() {
     const dur = STEPS[stepRef.current].dur;
     pausedRef.current = null;
     if (timeRef.current < dur - 0.05) startRef.current = performance.now() - dur * 1000; // finish this beat first
-    else if (stepRef.current < STEPS.length - 1) go(stepRef.current + 1);
+    else if (stepRef.current < STEPS.length - 1) go(stepRef.current + 1, true);
   }, [go]);
 
   // the scene and the render loop
@@ -88,6 +90,7 @@ export function ProcessDemo() {
           timeRef.current = t;
           const h = sc.update(s, t, (now - t0) / 1000);
           const isDone = t >= dur;
+          if (isDone && STEPS[s].auto && forwardRef.current && pausedRef.current === null) go(s + 1, true);
           // timer text is written directly to avoid re-rendering every frame
           const lg = langRef.current;
           if (timerRef.current && subRef.current) {
@@ -147,7 +150,7 @@ export function ProcessDemo() {
       else if (k === "f" || k === "F") {
         if (document.fullscreenElement) void document.exitFullscreen();
         else void document.documentElement.requestFullscreen?.();
-      } else if (/^[1-8]$/.test(k)) go(Number(k) - 1);
+      } else if (/^[1-9]$/.test(k) && Number(k) <= STEPS.length) go(Number(k) - 1, true);
       else return;
       e.preventDefault();
     };
@@ -235,7 +238,7 @@ export function ProcessDemo() {
           <button className="demo-btn" onClick={() => go(step - 1)} disabled={step === 0} aria-label={UI.back[lang]}>←</button>
           <div className="demo-dots">
             {STEPS.map((s, i) => (
-              <button key={i} className={`demo-step-dot ${i === step ? "is-on" : ""} ${i < step ? "is-past" : ""}`} onClick={() => go(i)} title={L(s.title)} aria-label={L(s.title)} />
+              <button key={i} className={`demo-step-dot ${i === step ? "is-on" : ""} ${i < step ? "is-past" : ""}`} onClick={() => go(i, i > step)} title={L(s.title)} aria-label={L(s.title)} />
             ))}
           </div>
           <button className={`demo-btn demo-next ${done && step < STEPS.length - 1 ? "is-ready" : ""}`} onClick={next} disabled={done && step === STEPS.length - 1}>

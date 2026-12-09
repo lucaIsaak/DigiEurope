@@ -40,6 +40,32 @@ export function buildFacts(app: Pick<Application, "stay" | "documents" | "parent
     unreadable: unreadable.join(", "),
     info: app.info ?? ({} as Record<string, string>),
     docs,
+    work: workFacts(docs.employment_cert?.fields ?? {}),
+  };
+}
+
+/** How long the employer's certificate says the applicant worked, in whole months and as words for messages. */
+export function workFacts(fields: Record<string, string>) {
+  const from = parseDate(fields.employed_from ?? "");
+  const to = parseDate(fields.employed_to ?? "");
+  // The last day counts: 01.08.2022 to 30.11.2025 is 3 years and 4 months.
+  const end = to ? new Date(to.getTime() + 86_400_000) : null;
+  const months = from && end && end > from ? (end.getUTCFullYear() - from.getUTCFullYear()) * 12 + (end.getUTCMonth() - from.getUTCMonth()) - (end.getUTCDate() < from.getUTCDate() ? 1 : 0) : 0;
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const de = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const join = (a: string, b: string, and: string) => (y && m ? `${a} ${and} ${b}` : y ? a : b);
+  const fmt = (d: Date | null) => (d ? `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCFullYear()}` : "");
+  return {
+    months,
+    years: Math.round((months / 12) * 10) / 10,
+    /** As in "Ihre Bescheinigung zeigt 3 Jahre und 4 Monate". */
+    text_de: join(de(y, "Jahr", "Jahre"), de(m, "Monat", "Monate"), "und"),
+    text_en: join(de(y, "year", "years"), de(m, "month", "months"), "and"),
+    from: fields.employed_from ?? "",
+    to: fields.employed_to ?? "",
+    from_de: fmt(from),
+    to_de: fmt(to),
   };
 }
 
@@ -66,6 +92,7 @@ export function baselineFacts(): Facts {
     unreadable: "",
     info: {} as Record<string, string>,
     docs,
+    work: workFacts({ employed_from: "2019-09-01", employed_to: "2024-09-30" }),
   };
 }
 

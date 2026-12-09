@@ -1,5 +1,18 @@
 import type { Bilingual, EditOp, FlowEdge, FlowNode, Graph, SummaryLine, Condition, Application, CaseView, DocumentTemplate, FieldType, TemplateField, TemplateProposal, CatalogNode, CatalogVariant, Harmony, OfficeAssignment, OfficeSettings, ProcessDef, GeneratedProcess, NodeSuggestion, StaffMember, RunLogEntry, Mail, IntegrationEntry, ProcessIssue, DocumentKind, Extraction, LetterFields, Lang, Rule, RuleState, StayInfo, StudentInfo } from "@digieurope/shared";
 
+export interface ProcessRunView {
+  id: string;
+  caseId: string;
+  reference: string;
+  name: string;
+  startedAt: string;
+  status: string;
+  version: number;
+  failed: boolean;
+  log: RunLogEntry[];
+  mails: Mail[];
+}
+
 export class ApiError extends Error {
   issues?: ProcessIssue[];
   /** The sample cases of a process that failed, when publishing was refused because of them. */
@@ -72,6 +85,8 @@ export interface CaseSummary {
   /** Required documents that are in, and how many are required. */
   docsDone: number;
   docsTotal: number;
+  /** "Receive application" already checked the case automatically: when, and the status it left. */
+  autoChecked?: { at: string; status: Application["status"] } | null;
 }
 
 export interface ParentView {
@@ -512,6 +527,10 @@ export const api = {
 
   processes: (category = "bafoeg.abroad") =>
     call<{ catalogId: string; live: ProcessDef | null; draft: ProcessDef | null; history: { version: number; updatedAt: string; updatedBy: string; name: string }[] }>(`/office/processes?category=${encodeURIComponent(category)}`),
+  /** Recent runs of a process with each step in order, for the replay. */
+  processRuns: (category: string) => call<ProcessRunView[]>(`/office/processes/runs?category=${encodeURIComponent(category)}`),
+  /** Live demo: prepares Tim Hoffmann's filled-in application, ready to submit. */
+  demoLiveCase: (lang: Lang) => call<CaseView>("/demo/live-case", { method: "POST", json: { lang } }),
   processList: () => call<{ catalogId: string; name: string; liveVersion: number | null; hasDraft: boolean; steps: number; updatedAt: string | null; updatedBy: string | null; owner: string | null }[]>("/office/processes/list"),
   createProcess: (catalogId: string, name?: string, proposal?: { nodes: ProcessDef["nodes"]; edges: ProcessDef["edges"] }) => call<ProcessDef>("/office/processes/create", { method: "POST", json: { catalogId, name, proposal } }),
   duplicateProcess: (from: string, catalogId: string, name?: string) => call<ProcessDef>("/office/processes/duplicate", { method: "POST", json: { from, catalogId, name } }),

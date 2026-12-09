@@ -9,7 +9,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
-  BADGES, BLOCKS, BUILD, BUILD_OFFSET, BUILD_SLOT, EDGES, HOP_MOVE, HOP_T, LANES, RULE_EVENTS, RUN, S, STEPS, STOPS,
+  BADGES, BLOCKS, BUILD, BUILD_OFFSET, BUILD_SLOT, BUILD_SPEED, EDGES, HOP_MOVE, HOP_T, LANES, RULE_EVENTS, RUN, S, STEPS, STOPS,
   laneColor, laneZ, type AgentMove, type Bi, type Lang, type Travel,
 } from "./script";
 
@@ -547,16 +547,9 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
       const bs = Number(s);
       if (step < bs) return -Infinity;
       if (step > bs) return Infinity;
-      return t - (BUILD_OFFSET + k * BUILD_SLOT);
+      return (t - (BUILD_OFFSET + k * BUILD_SLOT)) * BUILD_SPEED;
     }
     return -Infinity;
-  }
-
-  function buildFocus(step: number, t: number): number | null {
-    const list = BUILD[step];
-    if (!list) return null;
-    const k = Math.max(0, Math.min(list.length - 1, Math.floor((t - BUILD_OFFSET) / BUILD_SLOT)));
-    return list[k];
   }
 
   function activity(step: number, t: number, i: number) {
@@ -636,12 +629,8 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
       }
       case S.PAPER_SUM:
         return { pos: V(1, 23, 17), look: V(0.5, 0, -0.4) };
-      case S.BUILD1:
-      case S.BUILD2: {
-        const L = avg((tt) => blockPos(buildFocus(step, tt) ?? 0), t, 1.4, 8);
-        const look = V(L.x + 1.6, 0.4, L.z * 0.35);
-        return { pos: look.clone().add(V(-1.8, 9.5, 14)), look };
-      }
+      case S.BUILD:
+        return { pos: V(-0.5, 17, 19.5), look: V(0.8, 0, 0) };
       case S.RUN1:
       case S.RUN2: {
         const L = avg((tt) => tokenAt(step, tt).pos, t, 0.9, 7);
@@ -684,7 +673,7 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
     });
 
     // act 1
-    const a1 = step === S.PAPER || step === S.PAPER_SUM ? 1 : step === S.BUILD1 ? 1 - seg(t, 0, 1.0) : step === S.TITLE ? seg(t, 3.6, 4.8) : 0;
+    const a1 = step === S.PAPER || step === S.PAPER_SUM ? 1 : step === S.BUILD ? 1 - seg(t, 0, 0.5) : step === S.TITLE ? seg(t, 3.6, 4.8) : 0;
     const ghost = step === S.FINAL ? 0.22 * seg(t, 0.6, 2.6) : 0;
     const env = step === S.PAPER ? envelopePos(t) : step > S.PAPER ? { k: hopCount - 1, f: 1, local: HOP_T, pos: stopPos(hopCount) } : { k: 0, f: 0, local: 0, pos: stopPos(0) };
     envelope.position.copy(env.pos).add(V(0, 0.05, 0));
@@ -700,7 +689,7 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
       if (step === S.PAPER) {
         if (k < env.k) chip = 1;
         else if (k === env.k) full = seg(env.local, 0.05, 0.3);
-      } else if (step === S.PAPER_SUM || step === S.BUILD1) chip = a1;
+      } else if (step === S.PAPER_SUM || step === S.BUILD) chip = a1;
       showLabel(h.full, full);
       showLabel(h.chip, chip * 0.85);
     });
@@ -710,7 +699,7 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
     }
 
     // build state & focus
-    const focus = step === S.BUILD1 || step === S.BUILD2 ? buildFocus(step, t) : null;
+    const focus: number | null = null; // no side panel while the blocks fly in: it would only flicker
     let activeFocus: number | null = null;
     let best = 0.3;
     blocks.forEach((_, i) => {
@@ -809,7 +798,7 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
         if (d.userData.kind === "system" && i !== 0) d.position.y += glow * 0.1;
       });
       const ch = b.g.userData.channelLabels as CSS2DObject[] | undefined;
-      ch?.forEach((l, j) => showLabel(l, seg(lb, 1.2 + j * 0.15, 1.7 + j * 0.15) * (step <= S.BUILD2 || step >= S.RUN1 ? 0.9 : 0)));
+      ch?.forEach((l, j) => showLabel(l, seg(lb, 1.2 + j * 0.15, 1.7 + j * 0.15) * 0.9));
       if (b.g.userData.laser) (b.g.userData.laser.material as THREE.MeshBasicMaterial).opacity = 0.18 + 0.12 * Math.sin(clock * 9);
 
       // rules
@@ -918,7 +907,7 @@ export function createDemoScene(host: HTMLElement, initialLang: Lang): DemoScene
       hud.mode = "clock";
       hud.seconds = 700;
       hud.days = 1;
-    } else if (step === S.BUILD1 || step === S.BUILD2) hud.mode = "build";
+    } else if (step === S.BUILD) hud.mode = "build";
 
     // camera
     let cam = camTarget(step, t);

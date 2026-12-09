@@ -34,14 +34,16 @@ export function conditionApplies(when: InputCondition | undefined, facts: Facts)
   if (!when) return true;
   if (when.kind === "stay_type") return facts.stay.type === when.value;
   if (when.kind === "tuition") return facts.stay.hasTuition;
-  return evaluate({ eq: [{ ref: `info.${when.key}` }, when.equals] }, facts);
+  const eq = evaluate({ eq: [{ ref: `info.${when.key}` }, when.equals] }, facts);
+  return when.not ? !eq : eq;
 }
 
 export function describeCondition(when: InputCondition | undefined): Bilingual {
   if (!when) return { de: "immer", en: "always" };
   if (when.kind === "stay_type") return when.value === "study" ? { de: "nur bei Studium", en: "study only" } : { de: "nur bei Praktikum", en: "internship only" };
   if (when.kind === "tuition") return { de: "nur mit Studiengebühren", en: "only with tuition fees" };
-  return { de: `wenn „${when.key}“ = ${when.equals}`, en: `if “${when.key}” = ${when.equals}` };
+  const op = when.not ? "≠" : "=";
+  return { de: `wenn „${when.key}“ ${op} ${when.equals}`, en: `if “${when.key}” ${op} ${when.equals}` };
 }
 
 /** Evaluates the inputs of a process for one application: which apply, and which are provided. */

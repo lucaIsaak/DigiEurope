@@ -17,7 +17,7 @@
 /* labels in the 3D scene */
 .dl-lane { width: 0; }
 .dl-layer { position: absolute; inset: 0; pointer-events: none; transition: opacity 1.2s; }
-.demo[data-step="7"] .dl-layer { opacity: 0.3; }
+.demo[data-step="6"] .dl-layer { opacity: 0.3; }
 .dl { pointer-events: none; white-space: nowrap; transition: opacity 0.2s; }
 .dl > span { display: inline-block; }
 .dl-lane > span {

@@ -33,6 +33,9 @@ import type { MessageKey } from "@/lib/messages";
 
 type ItemState = "done" | "todo" | "fix" | "note" | "optional";
 
+/** What the "Receive application" process does right after submitting, in the applicant's words. */
+const CHECK_LINES: MessageKey[] = ["my.check.1", "my.check.2", "my.check.3", "my.check.4", "my.check.5"];
+
 interface Item {
   key: string;
   group: "student" | "parents" | "third_party" | "office" | "questions";
@@ -102,6 +105,8 @@ export default function MyApplication({ params }: { params: Promise<{ id: string
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  /** While submitting: how many check lines are done. Shown for a few seconds, so the applicant sees the check happen. */
+  const [checking, setChecking] = useState<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -183,6 +188,8 @@ export default function MyApplication({ params }: { params: Promise<{ id: string
     else if (todoParents && !c.parentLink) next = { label: t("my.next.invite"), icon: <Users size={18} />, run: () => focusItem("parents-invite") };
     else if (question) next = { label: t("my.next.answer"), icon: <HelpCircle size={18} />, run: () => focusItem(question.key) };
     else if (c.report.ready) next = { label: t("my.next.submit"), icon: <Send size={18} />, tone: "accent", run: () => void submit() };
+    // The office asked for documents that are not on the list (for example the parents' documents): upload them right here.
+    else if (c.status === "info_requested" && loose.some((f) => f.severity === "blocker" && f.documentKind)) next = { label: t("my.next.uploadNow"), icon: <Upload size={18} />, tone: "accent", run: () => fileInput.current?.click() };
     if (!next && todoParents && c.parentLink) waiting = t("my.next.waitParents");
   }
 
@@ -206,20 +213,33 @@ export default function MyApplication({ params }: { params: Promise<{ id: string
     setReading(false);
   }
   async function submit() {
+    setError(null);
+    setChecking(0);
+    // The check runs at once; the lines tick off one by one so it can be followed.
+    const timers = CHECK_LINES.map((_, i) => setTimeout(() => setChecking(i + 1), 650 + i * 780));
+    const minWait = new Promise((r) => setTimeout(r, 650 + CHECK_LINES.length * 780 + 500));
     try {
-      setC(await api.submit(id));
+      const [next] = await Promise.all([api.submit(id), minWait]);
+      setC(next);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      timers.forEach(clearTimeout);
+      setChecking(null);
     }
   }
 
   // ---- Hero copy -----------------------------------------------------------------
   const anyDocs = c.documents.length > 0;
+  // Asked by "Receive application" right after submitting: show what does not fit in plain words, not the whole e-mail.
+  const autoAsked = c.status === "info_requested" && c.runs?.at(-1)?.status === "info_requested" ? loose.filter((f) => f.severity === "blocker") : [];
   const remaining = total - done;
   const heroState = c.status === "approved" ? "ready" : c.status === "rejected" ? "rejected" : c.status === "info_requested" ? "info" : editable && c.report.ready && anyDocs ? "ready" : "";
   const title =
     c.status === "approved" ? t("my.state.approved", { amount: eur(c.decision?.monthlyAmount ?? 0) })
     : c.status === "rejected" ? t("my.state.rejected")
+    : autoAsked.length ? t("my.state.infoAuto")
     : c.status === "info_requested" ? t("my.state.info")
     : !editable ? t("my.state.office")
     : !anyDocs ? t("my.state.start")
@@ -264,11 +284,46 @@ export default function MyApplication({ params }: { params: Promise<{ id: string
     <div className="my">
       <input ref={fileInput} type="file" multiple accept="application/pdf,image/png,image/jpeg" className="visually-hidden" onChange={(ev) => { const f = [...(ev.target.files ?? [])]; if (f.length) void upload(f); ev.target.value = ""; }} />
 
+      {checking !== null && (
+        <div className="chk-overlay" role="status" aria-live="polite">
+          <div className="chk-card">
+            <h2>{t("my.check.title")}</h2>
+            <p className="small muted">{t("my.check.sub")}</p>
+            <ol className="chk-lines">
+              {CHECK_LINES.map((k, i) => (
+                <li key={k} className={i < checking ? "done" : i === checking ? "now" : ""}>
+                  <span className="chk-dot">{i < checking ? <Check size={14} strokeWidth={3} /> : i === checking ? <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} /> : null}</span>
+                  {t(k)}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      )}
+
       <section className={`my-hero${heroState ? ` state-${heroState}` : ""}`} aria-live="polite">
         <div>
           <div className="kicker">{t("my.kicker", { ref: c.reference })}</div>
           <h1>{title}</h1>
-          <p>{sub}</p>
+          {autoAsked.length > 0 ? (
+            <div className="my-ask">
+              {autoAsked.map((f) => {
+                // The last sentence says what to do: it stands out.
+                const text = bi(f.fix);
+                const cut = text.lastIndexOf(". ", text.length - 2);
+                return (
+                  <p key={f.ruleId}>
+                    {cut > 0 ? text.slice(0, cut + 1) : ""}
+                    {cut > 0 && <br />}
+                    <strong>{cut > 0 ? text.slice(cut + 2) : text}</strong>
+                  </p>
+                );
+              })}
+              {c.assignedTo && <p className="my-ask-by">{t("my.state.infoAuto.by", { name: c.assignedTo.name })}</p>}
+            </div>
+          ) : (
+            <p style={c.status === "info_requested" ? { whiteSpace: "pre-line", maxWidth: "68ch" } : undefined}>{sub}</p>
+          )}
           <div className="meta">
             <span className="chip"><MapPin size={13} />{c.stay.city}, {country(c.stay.country)}</span>
             <span className="chip">{date(c.stay.startDate)} – {date(c.stay.endDate)}</span>

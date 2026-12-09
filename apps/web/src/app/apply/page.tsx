@@ -24,7 +24,7 @@ export default function Apply() {
     if (!f.type) return [];
     return defaultInputs()
       .filter((i) => i.type === "document")
-      .filter((i) => !i.when || (i.when.kind === "stay_type" && i.when.value === f.type) || (i.when.kind === "tuition" && Number(f.tuition) > 0))
+      .filter((i) => !i.when || (i.when.kind === "stay_type" && i.when.value === f.type) || (i.when.kind === "tuition" && Number(f.tuition) > 0) || (i.when.kind === "info" && i.when.not === true))
       .map((i) => BUILTIN_TEMPLATES.find((x) => x.id === i.ref))
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
   }, [f.type, f.tuition]);

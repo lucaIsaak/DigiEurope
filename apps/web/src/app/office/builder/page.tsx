@@ -4,6 +4,7 @@ import {
   type DocumentTemplate,
   type ProcessInput,
   DEFAULT_CATEGORY,
+  RUNNING_CATEGORIES,
   CONNECTORS,
   NODE_CATALOG,
   TOKEN_KEYS,
@@ -43,6 +44,7 @@ import {
   addEdge,
   useEdgesState,
   useNodesState,
+  useNodesInitialized,
   useReactFlow,
   useStore,
   type Connection,
@@ -68,6 +70,7 @@ import {
   Plug,
   Redo2,
   FlaskConical,
+  Film,
   History,
   ListChecks,
   ScanText,
@@ -94,6 +97,7 @@ import { TemplateParams } from "@/components/TemplateParams";
 import { TokenField, type TokenFieldHandle } from "@/components/TokenField";
 import { RulePicker } from "@/components/RulePicker";
 import { InputsEditor } from "@/components/InputsEditor";
+import { RunReplay, replayEdgeTypes, type ReplayFrame } from "@/components/RunReplay";
 import { CATEGORIES, ICONS, NODE_H, NODE_W, edgeBase, layout, ARROW, nodeTypes, toRfNode, type StepData, type StepNode } from "@/components/FlowKit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -154,6 +158,9 @@ function Builder() {
   const [owner, setOwner] = useState("");
   const [tests, setTests] = useState<ProcessTest[]>([]);
   const [showTests, setShowTests] = useState(false);
+  /** Recent runs and their replay. `?replay=1` opens it right away (used in the demo). */
+  const [showReplay, setShowReplay] = useState(false);
+  const [frame, setFrame] = useState<ReplayFrame | null>(null);
   const [testResults, setTestResults] = useState<ProcessTestResult[] | null>(null);
   const [messages, setMessages] = useState<MessageEntry[]>([]);
   const [publishDlg, setPublishDlg] = useState<{ impact: ProcessImpact; tests: ProcessTestResult[] } | null>(null);
@@ -253,6 +260,7 @@ function Builder() {
     setSelected(null);
     past.current = [];
     future.current = [];
+    fitPending.current = true;
     setTimeout(() => rf.fitView({ padding: 0.12, duration: 250 }), 120);
     setTimeout(() => rf.fitView({ padding: 0.12, duration: 250 }), 450);
   }, [setNodes, setEdges, rfEdge, rf]);
@@ -280,7 +288,9 @@ function Builder() {
     setReady(true);
   }, [load, category]);
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("category");
+    const params = new URLSearchParams(window.location.search);
+    const wanted = params.get("category");
+    if (params.get("replay") === "1") { setShowReplay(true); setAssistantOpen(false); }
     void refresh(wanted || undefined);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -565,14 +575,59 @@ function Builder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A replay shows the case moving: the step it is on glows, the steps it passed carry their result, the rest fades.
+  const shownNodes = useMemo(
+    () => (frame
+      ? nodes.map((n) => {
+          const chip = frame.chips.get(n.id);
+          const state = frame.active === n.id ? ("active" as const) : chip ? ("visited" as const) : ("dim" as const);
+          return { ...n, data: { ...n.data, state, chip, issue: undefined } };
+        })
+      : nodes),
+    [nodes, frame],
+  );
+  // The canvas gets narrower when the replay opens or closes: fit the process again.
+  // During a replay the camera follows the case at a readable size; at the end it pulls back to show the whole path.
+  useEffect(() => {
+    if (!frame?.active) return;
+    if (frame.done) {
+      const timer = setTimeout(() => rf.fitView({ padding: 0.1, duration: 900 }), 700);
+      return () => clearTimeout(timer);
+    }
+    const n = rf.getNode(frame.active);
+    if (!n) return;
+    rf.setCenter(n.position.x + (n.measured?.width ?? NODE_W) / 2, n.position.y + (n.measured?.height ?? NODE_H) / 2 + 60, { zoom: 0.95, duration: 800 });
+  }, [frame?.active, frame?.done, rf]);
+
+  // Fit once the steps of a freshly loaded process are measured (the timers in load() can run before the canvas exists).
+  const measured = useNodesInitialized();
+  const fitPending = useRef(true);
+  useEffect(() => {
+    if (!measured || !fitPending.current) return;
+    fitPending.current = false;
+    rf.fitView({ padding: 0.1, duration: 250 });
+  }, [measured, rf]);
+  // Only when toggled on an open process; the first fit is left to the canvas, once its steps are measured.
+  useEffect(() => {
+    if (!loaded.current) return;
+    const timer = setTimeout(() => rf.fitView({ padding: 0.1, duration: 400 }), 150);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showReplay]);
+  const replayStepName = useCallback((id: string) => (nodes.some((n) => n.id === id) ? tokens.names.get(id) ?? "" : undefined), [nodes, tokens.names]);
+
   // Test results light up the path: visited steps and the connections between them.
   const visitedHandles = useMemo(() => new Map((result?.log ?? []).map((l) => [l.nodeId, l.handle ?? "out"])), [result]);
   const shownEdges = useMemo(
     () => edges.map((e) => {
+      if (frame) {
+        const on = frame.path.has(e.id) || frame.hot === e.id;
+        return { ...e, interactionWidth: 28, className: on ? "visited" : "dim", animated: false, type: frame.hot === e.id ? "replay" : e.type, markerEnd: { ...ARROW, color: on ? "#17a06a" : ARROW.color } };
+      }
       const on = Boolean(result) && visitedHandles.get(e.source) === (e.sourceHandle ?? "out") && visitedHandles.has(e.target);
       return { ...e, interactionWidth: 28, className: [on ? "visited" : "", e.id === dropEdge ? "drop-target" : ""].filter(Boolean).join(" ") || undefined, animated: on, markerEnd: { ...ARROW, color: on ? "#17a06a" : ARROW.color } };
     }),
-    [edges, result, visitedHandles, dropEdge],
+    [edges, result, visitedHandles, dropEdge, frame],
   );
 
   if (!ready) return <div className="container page"><Spinner label={t("common.loading")} /></div>;
@@ -593,7 +648,7 @@ function Builder() {
         <div className="ws-left">
         <Link href="/office/processes" className="button button-ghost button-small" onClick={(e) => { if (dirty) { e.preventDefault(); setLeaving(true); } }}><ArrowLeft size={15} /><span className="hide-narrow">{t("builder.back")}</span></Link>
         <input className="ws-name" style={{ width: `${Math.min(34, Math.max(10, name.length + 2))}ch` }} value={name} onChange={(e) => { setName(e.target.value); touch(); }} aria-label={t("builder.name")} />
-        <Tip text={category !== DEFAULT_CATEGORY ? `${live ? t("builder.live", { v: live.version }) : t("builder.notLive")}. ${t("builder.notRunning")}` : live ? t("builder.live", { v: live.version }) : t("builder.notLive")}>
+        <Tip text={!RUNNING_CATEGORIES.includes(category) ? `${live ? t("builder.live", { v: live.version }) : t("builder.notLive")}. ${t("builder.notRunning")}` : live ? t("builder.live", { v: live.version }) : t("builder.notLive")}>
           {live ? <span className="pill pill-ok">{t("builder.live", { v: live.version })}</span> : <span className="pill pill-muted">{t("builder.notLive")}</span>}
         </Tip>
         {dirty && <span className="pill pill-warn" title={t("builder.unsaved")}>{t("builder.unsavedShort")}</span>}
@@ -603,8 +658,9 @@ function Builder() {
           <Tip text={t("tip.inputs")}><button className={`tool-btn ${showInputs ? "on" : ""}`} type="button" aria-label={t("builder.inputs")} onClick={() => { setShowInputs((v) => !v); setSelected(null); }}><ListChecks size={16} /><span className="tool-label">{t("builder.inputs")}</span>{inputs.length > 0 && <b className="tool-count">{inputs.length}</b>}</button></Tip>
           <Tip text={t("tip.assistant")}><button className={`tool-btn ${assistantOpen ? "on" : ""}`} type="button" aria-label={t("asst.title")} onClick={() => setAssistantOpen((v) => !v)}><Sparkles size={16} /><span className="tool-label">{t("asst.title")}</span>{pendingSuggestions > 0 && <b className="tool-count">{pendingSuggestions}</b>}</button></Tip>
           <Tip text={t("tip.validate")}><button className="tool-btn" type="button" aria-label={t("builder.validate")} onClick={validate}><CheckCircle2 size={16} /><span className="tool-label">{t("builder.validate")}</span></button></Tip>
-          <Tip text={t("tip.testRun")}><button className={`tool-btn ${drawer ? "on" : ""}`} type="button" aria-label={t("builder.testRun")} onClick={() => { setDrawer((d) => !d); setShowTests(false); }}><Play size={16} /><span className="tool-label">{t("builder.testRun")}</span></button></Tip>
-          <Tip text={t("tip.tests")}><button className={`tool-btn ${showTests ? "on" : ""}`} type="button" aria-label={t("builder.testsBtn")} onClick={() => { setShowTests((d) => !d); setDrawer(false); }}><FlaskConical size={16} /><span className="tool-label">{t("builder.testsBtn")}</span>{tests.length > 0 && <b className="tool-count">{tests.length}</b>}</button></Tip>
+          <Tip text={t("tip.testRun")}><button className={`tool-btn ${drawer ? "on" : ""}`} type="button" aria-label={t("builder.testRun")} onClick={() => { setDrawer((d) => !d); setShowTests(false); setShowReplay(false); setFrame(null); }}><Play size={16} /><span className="tool-label">{t("builder.testRun")}</span></button></Tip>
+          <Tip text={t("tip.replay")}><button className={`tool-btn ${showReplay ? "on" : ""}`} type="button" aria-label={t("replay.title")} onClick={() => { setShowReplay((v) => !v); setDrawer(false); setShowTests(false); setAssistantOpen(false); setSelected(null); mark({}); setResult(null); }}><Film size={16} /><span className="tool-label">{t("replay.title")}</span></button></Tip>
+          <Tip text={t("tip.tests")}><button className={`tool-btn ${showTests ? "on" : ""}`} type="button" aria-label={t("builder.testsBtn")} onClick={() => { setShowTests((d) => !d); setDrawer(false); setShowReplay(false); setFrame(null); }}><FlaskConical size={16} /><span className="tool-label">{t("builder.testsBtn")}</span>{tests.length > 0 && <b className="tool-count">{tests.length}</b>}</button></Tip>
         </div>
         </div>
         <div className="ws-right">
@@ -712,9 +768,10 @@ function Builder() {
 
         <div className="ws-canvas" onDrop={onDrop} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (e.dataTransfer.types.includes("application/x-step")) { const id = edgeAtPoint(e.clientX, e.clientY); setDropEdge((cur) => (cur === id ? cur : id)); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setDropEdge(null); }}>
           <ReactFlow
-            nodes={nodes}
+            nodes={shownNodes}
             edges={shownEdges}
             nodeTypes={nodeTypes}
+            edgeTypes={replayEdgeTypes}
             onNodesChange={(c) => { onNodesChange(c); if (c.some((x) => x.type === "remove" || (x.type === "position" && x.dragging === false))) touch(); }}
             onEdgesChange={(c) => { onEdgesChange(c); if (c.some((x) => x.type === "remove")) touch(); }}
             onNodeDragStart={checkpoint}
@@ -951,6 +1008,15 @@ function Builder() {
             </aside>
           )}
         </div>
+        {showReplay && (
+          <RunReplay
+            category={category}
+            edges={edges}
+            stepName={replayStepName}
+            onFrame={setFrame}
+            onClose={() => { setShowReplay(false); setFrame(null); }}
+          />
+        )}
         {assistantOpen && (
           <AssistantPane
             graph={snapshot}

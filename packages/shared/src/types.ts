@@ -18,6 +18,7 @@ export type CoreDocumentKind =
   | "tuition_waiver_proof"
   | "parent_form"
   | "parent_tax"
+  | "employment_cert"
   | "decision_letter"
   | "unknown";
 
@@ -36,6 +37,7 @@ export const DOCUMENT_KINDS: CoreDocumentKind[] = [
   "tuition_waiver_proof",
   "parent_form",
   "parent_tax",
+  "employment_cert",
   "decision_letter",
 ];
 
@@ -182,6 +184,8 @@ export interface Application {
   assignedTo?: { id: string; name: string; via: "range" | "substitute" | "fallback" | "manual"; at: string };
   /** State of the process that handles this case. */
   flow?: FlowState;
+  /** Finished runs of processes that ran before the standard one ("Receive application"), newest last. Kept for replay. */
+  runs?: ProcessRun[];
   /** Answers to the custom questions of the process, by question id. */
   info?: Record<string, string>;
   /** What the always-on agents did with this case and what they hand to an employee. */
@@ -243,6 +247,21 @@ export interface RunLogEntry {
   note: string;
   /** What the step produced, by output name: the data it handed on. */
   outputs?: Record<string, string>;
+}
+
+/** One finished run of a process on a case, kept so it can be replayed step by step. */
+export interface ProcessRun {
+  id: string;
+  catalogId: string;
+  processId: string;
+  version: number;
+  name: string;
+  startedAt: string;
+  finishedAt: string;
+  log: RunLogEntry[];
+  /** The case status the run left behind. */
+  status: CaseStatus;
+  failed?: boolean;
 }
 
 export interface FlowState {

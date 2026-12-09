@@ -263,7 +263,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [office, onLogin, loading, staff, router, oversightArea]);
   const clicks = useRef<number[]>([]);
 
-  /** Hidden demo reset: press the copyright mark five times quickly, or Shift+Alt+R. */
+  /** Hidden demo reset: press the copyright mark five times quickly, or Shift+Alt+R. Shift+Alt+T starts the live demo. */
   async function reset() {
     await api.reset().catch(() => undefined);
     try {
@@ -277,6 +277,8 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.shiftKey && e.altKey && e.code === "KeyR") void reset();
+      // Live demo: opens Tim Hoffmann's filled-in application, ready to submit (always from the start).
+      if (e.shiftKey && e.altKey && e.code === "KeyT") { e.preventDefault(); router.push("/demo/live"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
