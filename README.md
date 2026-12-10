@@ -2,7 +2,7 @@
 
 Class prototype (Product Management, NOVA SBE) for **Auslands-BAföG**, German student funding for studying or interning abroad. Students find out within minutes whether their application is complete, what to fix and what they will likely get. Offices get complete files, rules they approve themselves, and insights that improve the application form.
 
-The product idea and the interview evidence are in [docs/Product-discovery.md](docs/Product-discovery.md). **Studierendenwerk Musterstadt is fictional.** All people, documents and statistics are made up, and no real authority branding is used. Do not use it with real personal data.
+The product idea and the evidence are in [docs/Product-discovery.md](docs/Product-discovery.md); the requirements are in the [MRD](docs/MRD-DigiEurope.md) (market) and the [PRD](docs/PRD-DigiEurope.md) (scope and acceptance criteria). The evidence is two customer interviews (a BAföG caseworker and a municipal real-estate administrator) plus the team's and friends' own experience of applying. **Studierendenwerk Musterstadt is fictional.** All people, documents and statistics are made up, and no real authority branding is used. Do not use it with real personal data.
 
 ## Run it
 
@@ -24,6 +24,12 @@ npm run build
 ```
 
 Optional live AI for every agent and assistant: copy `.env.example` to `.env` and set one key, `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`. Without it everything works offline.
+
+## MVP and prototype extras
+
+The **MVP** is the path from a student's upload to a caseworker's decision, plus changing the process itself: student check and estimate, parent link, status, caseworker inbox and decision with explanation and audit record, versioned rules with second-person approval, and the process builder with test run and publish. The prototype contains more: the question assistant, the decision-letter check, the context graph and watcher, template proposals with the extractor-owner workflow, required inputs with conditions, and the oversight comparison across offices (first item after the MVP). See the PRD for the full split and the roadmap.
+
+**Guardrails.** The caseworker always decides; nothing is decided solely by a machine (GDPR Article 22). Checks are deterministic code and AI only reads documents and drafts text, which matters because eligibility checks for student funding count as high-risk under the EU AI Act. The prototype holds only sample data; a pilot needs EU hosting, a persistent database, single sign-on, real extraction with human review and a legal review (see [docs/architecture.md](docs/architecture.md), "Before real data").
 
 ## What is in it
 

@@ -2,6 +2,8 @@
 
 Everything runs locally with `npm run dev` at http://localhost:3000. Switch the language with the DE/EN toggle top right. Reset between runs: press the © in the footer five times quickly, or Shift+Alt+R. Start the live demo (Tim Hoffmann, ready to submit): Shift+Alt+T.
 
+Demo Day order (PRD): first the **process builder** (an office draws its process, test-runs it on a sample case, publishes it with a reason; see "Demo: one unclear field" below, steps 1 and 2), then the **student view** (Fix these items with sources, then Ready and the estimate), then the **caseworker inbox**, where the case arrives checked and the caseworker only decides. Everything else here is roadmap and is only mentioned. The demo runs live, with no screenshots.
+
 Before you start: open http://localhost:3000/samples in a second tab and download the sample documents for **Mira Sommer** (the PDFs marked "for the student" and "for the parents", plus the corrected ones).
 
 | Time | Screen | What to say and do |

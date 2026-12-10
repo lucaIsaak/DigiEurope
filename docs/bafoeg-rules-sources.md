@@ -36,7 +36,7 @@ Every rule and number in the prototype, with where it comes from. "Verified" mea
 | Formblatt 6 is the supplementary sheet for training abroad, filed with Formblatt 1 | [Studierenplus: Formblatt 6](https://www.studierenplus.de/bafoeg/bafoeg-formblatt-6) |
 | Formblatt 7 is the update application (§ 24 Abs. 3), Formblatt 8 the request for advance payment (§ 36) when parents do not pay | [Stadt Wiesbaden: Vorblatt Formblätter](https://wiesbaden.de/medien/downloads/leben-in-wiesbaden/amt-40/Seite-2-5-Umschlag-Vorblatt.pdf) |
 
-Forums: I did not find forum posts I could cite reliably, so none are used. The student interview evidence in the product brief covers the same ground.
+Forums: I did not find forum posts I could cite reliably, so none are used. The team's and friends' own experience of applying, described in the product brief, covers the same ground.
 
 ## Illustrative (made up or simplified)
 

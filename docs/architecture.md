@@ -1,6 +1,6 @@
 # Architecture
 
-Prototype. Monorepo (npm workspaces):
+Prototype. Requirements are in [PRD-DigiEurope.md](PRD-DigiEurope.md) and [MRD-DigiEurope.md](MRD-DigiEurope.md); this page describes how the prototype is built. It contains more than the MVP (see the PRD, "Not in the MVP"). Monorepo (npm workspaces):
 
 | Path | Purpose |
 |---|---|
@@ -173,7 +173,10 @@ Statuses: `draft → submitted → in_review → (info_requested ↔ submitted) 
 - Access control: students need a real login. Staff need real single sign-on instead of the demo sign-in, with audit logging of who changed which process. Parent links need expiry and one-time use. Today the case id is the only protection on the student side.
 - Process changes: a second person should approve a changed process before it goes live (as rules are approved), and running cases should keep the version they started on.
 - Real integration with the official portal and the case software.
-- A real document reader with a human review step.
+- A real document reader (extraction service) with human review of low-confidence fields and an error target.
+- EU hosting, a persistent database (Supabase is prepared but unused; see `.env.example`) and retention rules.
+- Legal review of EU AI Act classification (high-risk) and data protection before the pilot.
+- Integration with the e-file and its 2028 electronic-file change, not only the portal and case software.
 - Accessibility audit (BITV 2.0 / EN 301 549).
 - A process for owning and updating the shared federal rule set after law changes.
 
