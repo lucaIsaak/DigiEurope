@@ -1491,7 +1491,8 @@ button.tp-row[aria-selected="true"] { background: var(--primary-soft); }
 .my-hero h1 { color: #fff; font-size: clamp(1.7rem, 3.2vw, 2.5rem); margin-bottom: 0.4rem; max-width: 22ch; }
 .my-hero p { color: rgba(255, 255, 255, 0.82); max-width: 54ch; margin-bottom: 1.1rem; }
 .my-hero .meta { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
-.my-hero .chip { display: inline-flex; align-items: center; gap: 0.35rem; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.18); padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.82rem; }
+.my-hero .chip { display: inline-flex; align-items: center; gap: 0.35rem; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.18); padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.82rem; color: #fff; font-weight: 500; }
+.my-hero .chip svg { opacity: 0.85; }
 .btn-hero-ghost { display: inline-flex; align-items: center; gap: 0.4rem; color: #fff; opacity: 0.85; background: none; border: 0; font: inherit; cursor: pointer; padding: 0.5rem 0.25rem; }
 .stepper { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; list-style: none; margin: 0; padding: 0; }
 .stepper li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--muted); text-align: center; }
